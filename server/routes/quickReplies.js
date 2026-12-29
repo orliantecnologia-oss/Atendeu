@@ -26,10 +26,9 @@ module.exports = (sessionManager) => {
         if (!req.media) return res.status(404).json({ error: 'Mídia não encontrada' });
         next();
     };
-    // Categorias padrão (sem empresa) são compartilhadas e só o administrador pode alterá-las.
     const ownsCategory = async (req, res, next) => {
         const row = await db.get('SELECT company_id FROM quick_reply_categories WHERE id = ?', [req.params.id]);
-        if (!row || (row.company_id ? row.company_id !== req.user.companyId : !req.user.isMaster)) {
+        if (!row || (row.company_id && row.company_id !== req.user.companyId)) {
             return res.status(403).json({ error: 'Esta categoria não pode ser alterada.' });
         }
         next();

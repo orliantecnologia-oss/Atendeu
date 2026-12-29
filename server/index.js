@@ -5,7 +5,7 @@ const http = require('http');
 const { randomUUID } = require('crypto');
 const { logger } = require('./services/logger');
 
-// No Electron, stdout/stderr são pipes que podem fechar; EPIPE não deve derrubar o servidor.
+// O terminal que iniciou o processo pode fechar; EPIPE não deve derrubar o servidor.
 for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 process.on('unhandledRejection', (err) => logger.error('Promise rejeitada', { error: err?.message, stack: err?.stack }));
 process.on('uncaughtException', (err) => logger.error('Exceção não tratada', { error: err?.message, stack: err?.stack }));
@@ -31,13 +31,18 @@ const schedulingService = require('./services/schedulingService');
 const automationService = require('./services/automationService');
 const radarService = require('./services/radarService');
 const backupService = require('./services/backupService');
+const owner = require('./services/owner');
+const AgentBridge = require('./services/agent');
+const { createPanel } = require('./services/agent/panel');
+const { createCommands } = require('./services/agent/commands');
 const { resumeAfterHours } = require('./services/baileys/messageHandler');
 const openRouter = require('./services/ai/openrouter');
-const { authenticate, requireAuth, requireActivePlan } = require('./middleware/tenant');
+const { authenticate, requireAuth } = require('./middleware/tenant');
 const requireSession = require('./middleware/session');
 const ownership = require('./middleware/ownership');
 
-const origin = config.ALLOWED_ORIGINS.length ? config.ALLOWED_ORIGINS : '*';
+const origin = config.ALLOWED_ORIGINS.length ? config.ALLOWED_ORIGINS : false; // só o próprio painel
+const PANEL_DIR = path.join(__dirname, '..', 'painel');
 const IMAGE_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
 
 function createApp() {
@@ -47,13 +52,31 @@ function createApp() {
     const events = new TenantEmitter(io);
     const sessionManager = new SessionManager(events);
 
+    const bridge = new AgentBridge(sessionManager, events);
+    const panel = createPanel(bridge);
+    const commands = createCommands(bridge, panel);
+    const state = { ready: false, shutdown: () => {} };
+    sessionManager.onLoggedOut = () => bridge.notice('o WhatsApp foi desvinculado do MultBot. Para voltar, abra o Espaço MultBot e leia o QR Code.');
+
     crmService.setIo(events);
     notificationService.setIo(events);
     automationService.init(sessionManager);
 
     app.disable('x-powered-by');
-    app.set('trust proxy', 'loopback'); // só o Nginx local pode informar o IP real do visitante
-    app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+    app.set('trust proxy', 'loopback'); // só um proxy da própria máquina pode informar o IP
+    app.use(
+        helmet({
+            crossOriginResourcePolicy: { policy: 'cross-origin' },
+            contentSecurityPolicy: {
+                directives: {
+                    connectSrc: ["'self'", 'ws:', 'wss:', 'https:'],
+                    imgSrc: ["'self'", 'data:', 'blob:', 'http:', 'https:'],
+                    mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
+                    upgradeInsecureRequests: null // o painel local é http
+                }
+            }
+        })
+    );
     app.use(cors({ origin }));
     app.use(compression());
 
@@ -75,12 +98,11 @@ function createApp() {
 
     const smallJson = express.json({ limit: '200kb' });
     app.use('/api/auth', smallJson, require('./routes/auth'));
-    app.use('/api/payment', smallJson, require('./routes/payment')(events));
-    app.use('/api/admin', smallJson, require('./routes/admin')(sessionManager));
+    app.use('/api/agente', require('./routes/agent')({ commands, panel, isReady: () => state.ready, shutdown: () => state.shutdown() }));
     app.use('/api/external', express.json({ limit: '1mb' }), require('./routes/api_external')(sessionManager));
 
-    // --- PRIVADO: tudo abaixo exige login e assinatura em dia ---
-    app.use('/api', requireAuth, requireActivePlan, express.json({ limit: '100mb' }), (req, res, next) => {
+    // --- PRIVADO: tudo abaixo exige login ---
+    app.use('/api', requireAuth, express.json({ limit: '100mb' }), (req, res, next) => {
         req.body ??= {};
         next();
     });
@@ -136,6 +158,10 @@ function createApp() {
 
     app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
 
+    // Painel já compilado: nada para montar na instalação.
+    app.use(express.static(PANEL_DIR));
+    app.get(/^\/(?!uploads\/|socket\.io\/)/, (req, res) => res.sendFile(path.join(PANEL_DIR, 'index.html')));
+
     app.use((err, req, res, next) => {
         if (res.headersSent) return next(err);
         const status = err instanceof multer.MulterError ? 400 : err.status || err.statusCode || 500;
@@ -148,7 +174,7 @@ function createApp() {
     });
 
     setupSocket(io, sessionManager);
-    return { app, server, io, sessionManager, events };
+    return { app, server, io, sessionManager, events, bridge, panel, commands, state };
 }
 
 function setupSocket(io, sessionManager) {
@@ -164,14 +190,12 @@ function setupSocket(io, sessionManager) {
     io.on('connection', (socket) => {
         const { user } = socket.data;
         socket.join(TenantEmitter.room(user.companyId));
-        if (user.isMaster) socket.join('master');
-        if (!user.expired) socket.emit('sessions', sessionManager.listFor(user));
+        socket.emit('sessions', sessionManager.listFor(user));
 
         /** Revalida a conta a cada comando: o socket pode ficar aberto por dias. */
         const secured = (handler) => async (payload = {}) => {
             try {
                 const current = await authenticate(socket.handshake.auth.token);
-                if (current.expired) throw new Error('Assinatura expirada.');
                 if (!sessionManager.canAccess(current, payload.sessionId)) throw new Error('Sessão não encontrada.');
                 await handler(payload, sessionManager.getSession(payload.sessionId));
             } catch (err) {
@@ -197,12 +221,10 @@ function setupSocket(io, sessionManager) {
 
         socket.on('system:factoryReset', async () => {
             try {
-                const current = await authenticate(socket.handshake.auth.token);
-                // Apaga os dados de todas as empresas: na nuvem, só o administrador mestre.
-                if (!current.isMaster && !config.IS_DESKTOP) throw new Error('Apenas o administrador pode restaurar o sistema.');
+                await authenticate(socket.handshake.auth.token);
                 await factoryReset(sessionManager);
                 socket.emit('system:factoryReset:success');
-                setTimeout(() => process.exit(config.IS_DESKTOP ? 10 : 0), 1000); // o Electron e o PM2 reiniciam
+                setTimeout(() => process.exit(0), 1000); // o gancho do Muse o inicia de novo
             } catch (err) {
                 socket.emit('system:factoryReset:error', { message: err.message });
             }
@@ -214,12 +236,12 @@ async function factoryReset(sessionManager) {
     logger.warn('Restauração de fábrica iniciada.');
     sessionManager.stopAll();
     await db.close();
-    const root = process.env.USER_DATA_PATH || path.join(__dirname, '..');
+    const root = config.DATA_DIR;
     const targets = [
         ...['', '-wal', '-shm'].map((suffix) => path.join(root, `database.sqlite${suffix}`)),
         path.join(root, 'auth_info_baileys'),
         path.join(root, 'backups'),
-        ...['storage', 'quick_reply_media', 'public', 'temp'].map((dir) => path.join(config.DATA_DIR, dir))
+        ...['storage', 'quick_reply_media', 'public', 'temp', 'midia'].map((dir) => path.join(config.DATA_DIR, dir))
     ];
     for (const target of targets) fs.rmSync(target, { recursive: true, force: true });
 }
@@ -227,8 +249,16 @@ async function factoryReset(sessionManager) {
 async function start() {
     await db.ready;
     webhookDispatcher.init(db);
-    const { server, io, sessionManager, events } = createApp();
+    await owner.ensureOwner();
+    const { server, io, sessionManager, events, bridge, state } = createApp();
+    // A porta vem antes do WhatsApp: se já houver outro MultBot aqui, este para sem disputar a conexão com ele.
+    await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(config.PORT, config.HOST, resolve);
+    });
     await sessionManager.initialize();
+    if (!sessionManager.sessions.size) await sessionManager.createSession('principal', owner.COMPANY);
+    await bridge.recover();
     await broadcastService.resumeAll(sessionManager);
     const logFailure = (name) => (err) => logger.error(name, { error: err.message });
     let resuming = false;
@@ -243,10 +273,14 @@ async function start() {
     maintain();
     const housekeeping = setInterval(maintain, 3600000);
 
-    await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(config.PORT, config.HOST, resolve);
-    });
+    // Máquina suspensa: o relógio pula e a conexão com o WhatsApp morre sem avisar.
+    let lastTick = Date.now();
+    const clock = setInterval(() => {
+        const gap = Date.now() - lastTick;
+        lastTick = Date.now();
+        if (gap > 30000) for (const { connection } of sessionManager.sessions.values()) connection.reconnect('a máquina esteve suspensa');
+    }, 5000);
+
     logger.info(`Servidor rodando em http://${config.HOST}:${config.PORT}`);
 
     let closing = false;
@@ -255,11 +289,14 @@ async function start() {
         closing = true;
         clearInterval(jobs);
         clearInterval(housekeeping);
+        clearInterval(clock);
         sessionManager.stopAll();
         io.close();
         await db.close().catch(() => {});
         process.exit(0);
     };
+    state.shutdown = shutdown;
+    state.ready = true;
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
     return { server, io, sessionManager };

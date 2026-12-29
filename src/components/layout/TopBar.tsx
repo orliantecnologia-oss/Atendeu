@@ -16,89 +16,6 @@ interface TopBarProps {
     onRestore?: (e: any) => void;
 }
 
-const LicenseCountdown = () => {
-    const [timeLeft, setTimeLeft] = useState<{ days: number, hours: number, minutes: number, seconds: number } | null>(null);
-    const [urgency, setUrgency] = useState<'normal' | 'warning' | 'critical'>('normal');
-
-    useEffect(() => {
-        const trialText = localStorage.getItem('@multbot_trial_ends');
-        if (!trialText) return;
-
-        let endTime = Number(trialText);
-        if (isNaN(endTime)) {
-            endTime = new Date(trialText).getTime();
-        }
-
-        const isAdmin = localStorage.getItem('@multbot_admin_logged');
-        if (isAdmin) return;
-
-        const calculateTimeLeft = () => {
-            const difference = endTime - Date.now();
-            if (difference > 0) {
-                const d = Math.floor(difference / (1000 * 60 * 60 * 24));
-                const h = Math.floor((difference / (1000 * 60 * 60)) % 24);
-                const m = Math.floor((difference / 1000 / 60) % 60);
-                const s = Math.floor((difference / 1000) % 60);
-
-                setTimeLeft({ days: d, hours: h, minutes: m, seconds: s });
-
-                // Lógica de Urgência
-                if (d === 0 && h < 2) setUrgency('critical');
-                else if (d === 0 && h < 12) setUrgency('warning');
-                else setUrgency('normal');
-
-            } else {
-                setTimeLeft({ days: 0, hours: 0, minutes: 0, seconds: 0 });
-                setUrgency('critical');
-                if (difference > -2000) {
-                    window.location.reload();
-                }
-            }
-        };
-
-        calculateTimeLeft();
-        const timer = setInterval(calculateTimeLeft, 1000);
-        return () => clearInterval(timer);
-    }, []);
-
-    if (!timeLeft) return null;
-
-    const f = (n: number) => n.toString().padStart(2, '0');
-
-    return (
-        <div className={`flex items-center gap-3 px-3 py-2 rounded-xl transition-all duration-500 cursor-default border-2 overflow-hidden relative group shadow-lg ${urgency === 'critical'
-                ? 'bg-red-50 dark:bg-red-900/20 border-red-500/40 shadow-red-500/10'
-                : urgency === 'warning'
-                    ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-500/40 shadow-amber-500/10'
-                    : 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-500/40 shadow-emerald-500/10'
-            }`} title="Tempo restante da sua licença">
-            {/* Background Glow */}
-            <div className={`absolute inset-0 opacity-25 blur-2xl transition-all ${urgency === 'critical' ? 'bg-red-500 animate-pulse' : urgency === 'warning' ? 'bg-amber-500' : 'bg-emerald-500'
-                }`}></div>
-
-            <div className={`flex items-center gap-2 relative z-10 ${urgency === 'critical' ? 'text-red-600 dark:text-red-400' : urgency === 'warning' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
-                }`}>
-                <Icon name={urgency === 'critical' ? 'timer_off' : 'verified_user'} size={22} className={`hidden sm:block ${urgency === 'critical' ? 'animate-bounce' : ''}`} />
-                <span className="hidden 2xl:block text-[11px] font-black uppercase tracking-[0.2em] opacity-90 mt-0.5">
-                    TEMPO DE LICENÇA:
-                </span>
-            </div>
-
-            <div className={`flex items-baseline gap-1.5 font-mono text-sm sm:text-lg tracking-tighter font-black relative z-10 ${urgency === 'critical' ? 'text-red-700 dark:text-red-400' : 'text-gray-900 dark:text-white'
-                }`}>
-                {timeLeft.days > 0 && <span className="mr-1">{f(timeLeft.days)}D</span>}
-                <span>{f(timeLeft.hours)}:{f(timeLeft.minutes)}:{f(timeLeft.seconds)}</span>
-            </div>
-
-            {/* Progression Bar at bottom */}
-            <div className="absolute bottom-0 left-0 h-1 bg-black/5 dark:bg-white/5 w-full">
-                <div className={`h-full transition-all duration-1000 ${urgency === 'critical' ? 'bg-red-500 w-[10%]' : urgency === 'warning' ? 'bg-amber-500 w-[40%]' : 'bg-emerald-500 w-full'
-                    }`}></div>
-            </div>
-        </div>
-    );
-};
-
 const ModuleSwitcher: React.FC = () => {
     const { preferences, setPreferences } = usePreferences();
     const [isOpen, setIsOpen] = useState(false);
@@ -221,31 +138,11 @@ export const TopBar: React.FC<TopBarProps> = ({ title, onToggleSidebar, onAdd, h
                 </div>
             </div>
 
-            {/* Centro: Cronômetro de Licença (Centralizado e Grande) */}
-            <div className="hidden lg:flex shrink-0">
-                <LicenseCountdown />
-            </div>
-
             {/* Direita: Ferramentas e Usuário */}
             <div className="flex items-center gap-1 sm:gap-2 sm:flex-1 shrink-0 justify-end">
                 <div className="xl:hidden">
                     <ModuleSwitcher />
                 </div>
-
-                <div className="lg:hidden">
-                    <LicenseCountdown />
-                </div>
-
-                <a
-                    href="/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl border border-blue-500/30 text-blue-500 hover:bg-blue-500/10 transition-all font-bold text-xs"
-                    title="Ver Site / Landing Page"
-                >
-                    <Icon name="visibility" size={16} />
-                    <span className="hidden sm:inline">Ver Site</span>
-                </a>
 
                 <button
                     onClick={() => {

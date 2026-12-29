@@ -1,5 +1,0 @@
-{
-    "name": "DeepSeek R1 Chat",
-    "description": "A high-performance chat interface powered by DeepSeek R1 via OpenRouter, featuring streaming responses and user-configurable API keys.",
-    "requestFramePermissions": []
-}

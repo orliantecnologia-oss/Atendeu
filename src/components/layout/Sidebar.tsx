@@ -14,7 +14,6 @@ interface SidebarProps {
     onRestore?: (e: any) => void;
     onExport?: () => void;
     fileInputRef?: React.RefObject<HTMLInputElement>;
-    isLocked?: boolean;
 }
 
 const MENU_CATEGORIES = [
@@ -27,6 +26,7 @@ const MENU_CATEGORIES = [
 
 const ALL_TABS = [
     // Principal
+    { id: 'muse', icon: 'smart_toy', label: 'Muse & WhatsApp', category: 'main' },
     { id: 'dashboard', icon: 'dashboard', label: 'Dashboard', category: 'main' },
     { id: 'whatsapp-bot', icon: 'smartphone', label: 'Conexões', category: 'main' },
     { id: 'live-chat', icon: 'forum', label: 'Chat Interno', category: 'main' },
@@ -60,15 +60,15 @@ const ALL_TABS = [
     { id: 'api-integration', icon: 'developer_mode', label: 'Desenvolvedores & API', category: 'admin' }
 ];
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, isOpen, onClose, onPrefs, isLocked }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, isOpen, onClose, onPrefs }) => {
     const { currentThemeColors, preferences } = usePreferences();
     const [isCollapsed, setIsCollapsed] = React.useState(false);
     const [openCategories, setOpenCategories] = React.useState<Record<string, boolean>>({
         main: true,
-        ai: !isLocked, // Iniciar fechado se estiver travado para focar no Paywall
-        business: !isLocked,
-        marketing: !isLocked,
-        admin: !isLocked
+        ai: true,
+        business: false,
+        marketing: false,
+        admin: false
     });
 
     const activeModule = ((preferences as any).activeModule || 'default') as ActivityModule;
@@ -101,7 +101,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, isOpen
                 md:relative md:translate-x-0 md:shadow-none
                 ${isCollapsed ? 'w-16' : 'w-16 lg:w-60'} flex-shrink-0
                 glass-panel border-r border-border-color dark:border-white/10 flex flex-col justify-between
-                ${isLocked ? 'pointer-events-none filter grayscale opacity-50 select-none' : 'pointer-events-auto'}
+                pointer-events-auto
             `}
         >
             <div className="h-full flex flex-col pt-2">

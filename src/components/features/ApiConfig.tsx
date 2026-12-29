@@ -10,10 +10,8 @@ type KeyStatus = 'idle' | 'checking' | 'valid' | 'invalid';
 export const ApiConfig: React.FC = () => {
     const Content = (session: any) => {
         const [apiKey, setApiKey] = useState('');
-        const [efiClientId, setEfiClientId] = useState('');
-        const [efiClientSecret, setEfiClientSecret] = useState('');
+        const [provider, setProvider] = useState(session.provider === 'openrouter' ? 'openrouter' : 'agent');
         const [efiPixKey, setEfiPixKey] = useState('');
-        const [efiSandbox, setEfiSandbox] = useState(true);
         const [saving, setSaving] = useState(false);
         const [keyStatus, setKeyStatus] = useState<KeyStatus>('idle');
         const [isResetting, setIsResetting] = useState(false);
@@ -36,10 +34,8 @@ export const ApiConfig: React.FC = () => {
         useEffect(() => {
             if (session) {
                 setApiKey((session as any).apiKey || '');
-                setEfiClientId((session as any).efipay_client_id || '');
-                setEfiClientSecret((session as any).efipay_client_secret || '');
+                setProvider((session as any).provider === 'openrouter' ? 'openrouter' : 'agent');
                 setEfiPixKey((session as any).efipay_pix_key || '');
-                setEfiSandbox((session as any).efipay_sandbox !== false);
 
                 // Auto validate on load if key exists
                 if ((session as any).apiKey) validateKey((session as any).apiKey);
@@ -71,10 +67,8 @@ export const ApiConfig: React.FC = () => {
             setSaving(true);
             const updatedConfig = {
                 apiKey,
-                efipay_client_id: efiClientId,
-                efipay_client_secret: efiClientSecret,
                 efipay_pix_key: efiPixKey,
-                efipay_sandbox: efiSandbox
+                provider
             };
 
             emit('updateConfig', {
@@ -150,8 +144,17 @@ export const ApiConfig: React.FC = () => {
                         {/* Config Card */}
                         <section className="bg-white dark:bg-dark-card-bg p-8 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm relative overflow-hidden">
                             <h3 className="font-bold text-lg mb-4 flex items-center gap-2">
-                                <Icon name="token" className="text-primary" /> Configuração OpenRouter
+                                <Icon name="token" className="text-primary" /> Quem escreve as respostas
                             </h3>
+                            <select
+                                aria-label="Quem escreve as respostas"
+                                value={provider}
+                                onChange={(e) => setProvider(e.target.value)}
+                                className="w-full mb-4 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3"
+                            >
+                                <option value="agent">Muse, com a cota da sua conta (não precisa de chave)</option>
+                                <option value="openrouter">OpenRouter, com uma chave paga à parte</option>
+                            </select>
 
                             <div className="space-y-4">
                                 <label className="block text-sm font-medium text-gray-500">
@@ -234,48 +237,11 @@ export const ApiConfig: React.FC = () => {
                         <section className="bg-white dark:bg-dark-card-bg p-8 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm relative overflow-hidden">
                             <div className="flex justify-between items-center mb-6">
                                 <h3 className="font-bold text-lg flex items-center gap-2">
-                                    <Icon name="payments" className="text-emerald-500" /> Configuração de Pagamento (Efí Pay)
+                                    <Icon name="payments" className="text-emerald-500" /> PIX nos pedidos
                                 </h3>
-                                <div className="flex items-center gap-2">
-                                    <span className={`text-[10px] font-bold uppercase px-2 py-1 rounded ${efiSandbox ? 'bg-amber-100 text-amber-600' : 'bg-green-100 text-green-600'}`}>
-                                        {efiSandbox ? 'Ambiente de Testes (Sandbox)' : 'Ambiente de Produção'}
-                                    </span>
-                                    <label className="relative inline-flex items-center cursor-pointer scale-75">
-                                        <input
-                                            type="checkbox"
-                                            className="sr-only peer"
-                                            checked={!efiSandbox}
-                                            onChange={(e) => setEfiSandbox(!e.target.checked)}
-                                        />
-                                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
-                                    </label>
-                                </div>
                             </div>
 
                             <div className="space-y-4">
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="space-y-2">
-                                        <label className="text-xs font-bold text-gray-400 uppercase tracking-wider">Client ID</label>
-                                        <input
-                                            type="text"
-                                            value={efiClientId}
-                                            onChange={(e) => setEfiClientId(e.target.value)}
-                                            className="w-full bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 text-sm focus:border-emerald-500 outline-none transition-all font-mono"
-                                            placeholder="Client_Id_..."
-                                        />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-xs font-bold text-gray-400 uppercase tracking-wider">Client Secret</label>
-                                        <input
-                                            type="password"
-                                            value={efiClientSecret}
-                                            onChange={(e) => setEfiClientSecret(e.target.value)}
-                                            className="w-full bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 text-sm focus:border-emerald-500 outline-none transition-all font-mono"
-                                            placeholder="Client_Secret_..."
-                                        />
-                                    </div>
-                                </div>
-
                                 <div className="space-y-2">
                                     <label className="text-xs font-bold text-gray-400 uppercase tracking-wider">Chave PIX (Para Recebimento)</label>
                                     <input
@@ -285,9 +251,6 @@ export const ApiConfig: React.FC = () => {
                                         className="w-full bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 text-sm focus:border-emerald-500 outline-none transition-all font-mono"
                                         placeholder="E-mail, CPF, CNPJ ou Chave Aleatória"
                                     />
-                                    <p className="text-[11px] text-gray-400 mt-1 italic">
-                                        * Certifique-se de que a chave PIX está cadastrada na mesma conta das credenciais acima.
-                                    </p>
                                 </div>
                             </div>
 
@@ -298,23 +261,10 @@ export const ApiConfig: React.FC = () => {
                                     className="bg-emerald-500 hover:bg-emerald-600 text-white px-8 py-3 rounded-xl font-bold shadow-lg shadow-emerald-500/20 transition-all active:scale-95 flex items-center gap-2"
                                 >
                                     {saving ? <Icon name="sync" className="animate-spin" /> : <Icon name="save" />}
-                                    {saving ? 'Salvando...' : 'Salvar Configurações de Pagamento'}
+                                    {saving ? 'Salvando...' : 'Salvar chave PIX'}
                                 </button>
                             </div>
                         </section>
-
-                        <div className="bg-blue-50 dark:bg-blue-900/10 border border-blue-100 dark:border-blue-800/30 p-6 rounded-2xl flex gap-4">
-                            <Icon name="info" className="text-blue-500 text-xl mt-1" />
-                            <div>
-                                <h4 className="font-bold text-blue-800 dark:text-blue-400 text-sm">
-                                    Por que OpenRouter?
-                                </h4>
-                                <p className="text-sm text-blue-700 dark:text-blue-500 mt-1 leading-relaxed">
-                                    Utilizamos o OpenRouter para garantir acesso aos modelos mais inteligentes do mundo
-                                    (GPT-4o, Claude 3.5, Gemini 1.5, DeepSeek) com o menor custo e sem travas de país.
-                                </p>
-                            </div>
-                        </div>
 
                         {/* WEBHOOK & EXTERNAL API SECTION */}
                         <section className="bg-white dark:bg-dark-card-bg p-8 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm relative overflow-hidden space-y-8">
@@ -424,7 +374,7 @@ export const ApiConfig: React.FC = () => {
                                     <div className="mt-4 pt-4 border-t border-gray-800">
                                         <div className="text-gray-500 text-xs mb-2">Exemplo de Uso (cURL):</div>
                                         <code className="text-blue-300 text-xs block overflow-x-auto whitespace-pre">
-                                            {`curl -X POST http://localhost:3001/api/external/send-message \\
+                                            {`curl -X POST http://127.0.0.1:3701/api/external/send-message \\
   -H "x-api-key: ${(session as any).apiExternalKey || 'YOUR_KEY'}" \\
   -H "Content-Type: application/json" \\
   -d '{"phone": "5511999999999", "message": "Olá via API!"}'`}

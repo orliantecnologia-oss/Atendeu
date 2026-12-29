@@ -15,6 +15,7 @@ const NAV_ITEMS = [
 ];
 
 const MORE_ITEMS = [
+    { id: 'muse', icon: 'smart_toy', label: 'Muse' },
     { id: 'radar', icon: 'radar', label: 'Radar' },
     { id: 'automations', icon: 'account_tree', label: 'Automações' },
     { id: 'ai-evolution', icon: 'school', label: 'Evolução da IA' },

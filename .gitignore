@@ -62,8 +62,5 @@ server/auth_info_baileys
 test-results
 playwright-report
 
-
-# Contêm o segredo que assina as licenças: não publicar
-License Generator/
-BUILD-LICENSE-GENERATOR.bat
-src/services/licenseService.ts
+.chave_local
+acesso.txt

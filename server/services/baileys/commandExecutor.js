@@ -12,7 +12,6 @@ const learningService = require('../learningService');
 const { publish } = require('../events');
 const { parseLocal } = require('../../utils/dates');
 const { staticPixPayload } = require('../../utils/pix');
-const { CERTS_DIR } = require('../../config');
 
 const SENTIMENTS = ['happy', 'neutral', 'angry', 'interested'];
 const TEMPERATURES = ['cold', 'warm', 'hot'];
@@ -23,24 +22,6 @@ async function findProduct(sessionId, ref) {
     const products = await catalogService.getAvailableProducts(sessionId);
     const term = ref.toLowerCase();
     return products.find((p) => p.id === ref) || products.find((p) => p.name.toLowerCase().includes(term)) || null;
-}
-
-async function createEfiCharge(config, amount, description) {
-    const { EfiPay } = require('sdk-node-apis-efi');
-    const own = path.join(CERTS_DIR, `${config.id}.p12`);
-    const efi = new EfiPay({
-        sandbox: config.efipay_sandbox === true || config.efipay_sandbox === 'true',
-        client_id: config.efipay_client_id,
-        client_secret: config.efipay_client_secret,
-        certificate: fs.existsSync(own) ? own : path.join(CERTS_DIR, 'certificado_producao.p12')
-    });
-    const charge = await efi.pixCreateImmediateCharge({
-        calendario: { expiracao: 3600 },
-        valor: { original: amount.toFixed(2) },
-        chave: config.efipay_pix_key,
-        infoAdicionais: [{ nome: 'Pedido', valor: description.slice(0, 200) }]
-    });
-    return charge.pixCopiaECola || (await efi.pixGenerateQRCode({ id: charge.loc.id })).qrcode;
 }
 
 const handlers = {
@@ -163,13 +144,7 @@ const handlers = {
         if (!(amount > 0)) return;
         const description = order?.total > 0 ? 'Pedido' : product.name;
 
-        let code;
-        if (config.efipay_client_id && config.efipay_client_secret) {
-            code = await createEfiCharge(config, amount, description).catch((err) => {
-                console.error(`[PIX] Efí indisponível na sessão ${config.id}, usando PIX estático:`, err.message);
-            });
-        }
-        code ||= staticPixPayload({ key: config.efipay_pix_key, amount, name: config.pixName || config.signature || config.name });
+        const code = staticPixPayload({ key: config.efipay_pix_key, amount, name: config.pixName || config.signature || config.name });
 
         await sock.sendMessage(chatId, {
             image: await require('qrcode').toBuffer(code, { width: 512, margin: 2 }),

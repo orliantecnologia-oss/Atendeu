@@ -27,7 +27,7 @@ const aiUsage = require('../services/aiUsage');
 const pacing = require('../services/pacingService');
 
 const io = { emit() {} };
-const base = { active: true, apiKey: 'k', debounceMs: 20, typingDelay: false, crmActive: false };
+const base = { active: true, provider: 'openrouter', audience: 'all', apiKey: 'k', debounceMs: 20, typingDelay: false, crmActive: false };
 const realComplete = openRouter.complete.bind(openRouter);
 const realGetClient = openRouter.getClient;
 let answers;
@@ -528,9 +528,8 @@ test('backup diário abre como banco válido e guarda só os sete últimos', asy
     const file = await backup.maintenance();
     assert.ok(file.startsWith(dir));
     assert.equal(fs.readdirSync(backup.dir).length, 7);
-    const sqlite3 = require('sqlite3');
-    const copy = new sqlite3.Database(file, sqlite3.OPEN_READONLY);
-    const row = await new Promise((ok, no) => copy.get('SELECT COUNT(*) AS n FROM leads', (e, r) => (e ? no(e) : ok(r))));
-    assert.ok(row.n > 0);
-    await new Promise((r) => copy.close(r));
+    const { DatabaseSync } = require('node:sqlite');
+    const copy = new DatabaseSync(file, { readOnly: true });
+    assert.ok(copy.prepare('SELECT COUNT(*) AS n FROM leads').get().n > 0);
+    copy.close();
 });

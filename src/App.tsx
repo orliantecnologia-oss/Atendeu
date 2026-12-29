@@ -3,7 +3,6 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { PreferencesProvider, usePreferences } from './contexts/PreferencesContext';
 import { ToastProvider, useToast } from './contexts/ToastContext';
 import { useSocket } from './hooks/useSocket';
-import { clearSession, SUBSCRIPTION_EXPIRED } from './services/api';
 import { TelemetryService } from './services/telemetry';
 import { isTabVisibleInModule, ActivityModule } from './utils/modules';
 
@@ -11,15 +10,11 @@ import { Icon } from './components/ui/Icon';
 import { TopBar } from './components/layout/TopBar';
 import { Sidebar } from './components/layout/Sidebar';
 import { Loading } from './components/ui/Loading';
-import { LicenseGate } from './components/LicenseGate';
+import { LoginGate } from './components/LoginGate';
 import { CommandPalette } from './components/features/CommandPalette';
-import { OnboardingWizard } from './components/features/OnboardingWizard';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
-import { SubscriptionPaywall } from './components/SubscriptionPaywall';
 
-const MasterAdminDashboard = React.lazy(() =>
-    import('./components/MasterAdminDashboard').then((module) => ({ default: module.MasterAdminDashboard }))
-);
+const Muse = React.lazy(() => import('./components/features/Muse').then((module) => ({ default: module.Muse })));
 
 // Lazy Load Features to optimize initial bundle size
 const Dashboard = React.lazy(() =>
@@ -118,33 +113,18 @@ type TabKey =
     | 'calendar'
     | 'reports'
     | 'api-integration'
-    | 'admin-master';
+    | 'muse';
 
 const AppContent: React.FC = () => {
-    const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
+    const [activeTab, setActiveTab] = useState<TabKey>('muse');
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const { preferences } = usePreferences();
     const { showToast } = useToast();
-    const [serverExpired, setServerExpired] = useState(false);
 
     const activeModule = ((preferences as any).activeModule || 'default') as ActivityModule;
 
-    // Check Subscription Status
-    const trialText = localStorage.getItem('@multbot_trial_ends');
-    const trialEndsAt = trialText ? parseInt(trialText, 10) : 0;
-    const isExpired = serverExpired || (trialEndsAt > 0 && trialEndsAt < Date.now());
-    const selectedPlan = localStorage.getItem('@multbot_selected_plan');
-    const isAdmin = localStorage.getItem('@multbot_admin_logged') === 'true';
-    const isLocked = (isExpired || !!selectedPlan) && !isAdmin;
-
     // Ações pela conexão em tempo real não têm resposta HTTP; sem isto o erro passaria em silêncio.
     useSocket({ events: { actionError: ({ message }: { message: string }) => showToast(message, 'error', 6000) } });
-
-    useEffect(() => {
-        const onExpired = () => setServerExpired(true);
-        window.addEventListener(SUBSCRIPTION_EXPIRED, onExpired);
-        return () => window.removeEventListener(SUBSCRIPTION_EXPIRED, onExpired);
-    }, []);
 
     // Track App Load Performance (Observability)
     useEffect(() => {
@@ -157,13 +137,6 @@ const AppContent: React.FC = () => {
             setActiveTab('dashboard');
         }
     }, [activeModule]);
-
-    // Rota secreta Admin
-    useEffect(() => {
-        if (isAdmin && window.location.hash === '#admin') {
-            setActiveTab('admin-master');
-        }
-    }, []);
 
     // Listen for custom navigation events (e.g., from QuickReplySidebar)
     useEffect(() => {
@@ -182,6 +155,8 @@ const AppContent: React.FC = () => {
 
     const renderContent = () => {
         switch (activeTab) {
+            case 'muse':
+                return <Muse />;
             case 'dashboard':
                 return <Dashboard />;
             case 'whatsapp-bot':
@@ -233,18 +208,6 @@ const AppContent: React.FC = () => {
         }
     };
 
-    if (isAdmin && activeTab === 'admin-master') {
-        return (
-            <div className="h-screen bg-secondary dark:bg-dark-secondary overflow-hidden">
-                <ErrorBoundary>
-                    <React.Suspense fallback={<Loading />}>
-                        <MasterAdminDashboard />
-                    </React.Suspense>
-                </ErrorBoundary>
-            </div>
-        );
-    }
-
     return (
         <div className="flex h-screen bg-secondary dark:bg-dark-secondary transition-colors duration-300">
             <Sidebar
@@ -256,11 +219,10 @@ const AppContent: React.FC = () => {
                 isOpen={sidebarOpen}
                 onClose={() => setSidebarOpen(false)}
                 onPrefs={() => { }}
-                isLocked={isLocked}
             />
             <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
                 <TopBar
-                    title="MultBot IA Manager"
+                    title="MultBot"
                     onToggleSidebar={() => setSidebarOpen(true)}
                     onAdd={() => { }} // Disabled
                     hideAddButton={true}
@@ -268,21 +230,13 @@ const AppContent: React.FC = () => {
                 <main className="flex-1 overflow-y-auto p-4 sm:p-6 pb-20 md:pb-6 custom-scrollbar relative">
                     <ErrorBoundary>
                         <React.Suspense fallback={<Loading />}>
-                            {isLocked ? (
-                                <SubscriptionPaywall
-                                    onLogout={() => {
-                                        clearSession();
-                                        window.location.reload();
-                                    }}
-                                />
-                            ) : renderContent()}
+                            {renderContent()}
                         </React.Suspense>
                     </ErrorBoundary>
                 </main>
             </div>
             <MobileBottomNav activeTab={activeTab} onTabChange={(tab) => { setActiveTab(tab as TabKey); setSidebarOpen(false); }} />
             <CommandPalette onNavigate={(tab) => { setActiveTab(tab as TabKey); setSidebarOpen(false); }} />
-            <OnboardingWizard />
         </div>
     );
 };
@@ -292,9 +246,9 @@ const App = () => {
         <ErrorBoundary>
             <PreferencesProvider>
                 <ToastProvider>
-                    <LicenseGate>
+                    <LoginGate>
                         <AppContent />
-                    </LicenseGate>
+                    </LoginGate>
                 </ToastProvider>
             </PreferencesProvider>
         </ErrorBoundary>

@@ -3,9 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
-const UPLOAD_DIR = process.env.USER_DATA_PATH
-    ? path.join(process.env.USER_DATA_PATH, 'quick_reply_media')
-    : path.join(__dirname, '../storage/quick_reply_media');
+const UPLOAD_DIR = path.join(require('../config').DATA_DIR, 'quick_reply_media');
 
 // Ensure upload directory exists
 if (!fs.existsSync(UPLOAD_DIR)) {

@@ -17,6 +17,7 @@ interface CommandPaletteProps {
 }
 
 const TAB_LABELS: Record<string, { label: string; icon: string; keywords: string[] }> = {
+    muse: { label: 'Muse e WhatsApp', icon: 'smart_toy', keywords: ['muse', 'qr', 'conectar', 'autorizar'] },
     dashboard: { label: 'Dashboard', icon: 'dashboard', keywords: ['inicio', 'home', 'painel'] },
     'whatsapp-bot': { label: 'WhatsApp Bot', icon: 'smart_toy', keywords: ['bot', 'whatsapp', 'configurar'] },
     'test-lab': { label: 'Laboratório', icon: 'science', keywords: ['teste', 'lab', 'testar'] },

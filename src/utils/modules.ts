@@ -13,6 +13,7 @@ export interface ModuleConfig {
 
 // Core tabs always visible in every module
 const CORE_TABS = [
+    'muse',
     'dashboard',
     'whatsapp-bot',
     'personality',

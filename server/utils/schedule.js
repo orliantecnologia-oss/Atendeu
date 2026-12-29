@@ -1,5 +1,6 @@
 /** Horário de atendimento, janela de envio e limite diário. Funções puras: recebem o relógio de fora. */
 const { localTime, WEEKDAYS } = require('./dates');
+const { parsePhones } = require('./phone');
 
 const DAY = 86400000;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -100,6 +101,10 @@ const checkTime = (value) => {
 /** Confere e enxuga os ajustes antes de gravar na sessão. Só mexe nos campos presentes. */
 function normalizeSettings(changes) {
     const next = { ...changes };
+    if (next.authorized !== undefined) next.authorized = parsePhones(next.authorized);
+    if (next.audience !== undefined) next.audience = next.audience === 'all' ? 'all' : 'list';
+    if (next.agentMode !== undefined) next.agentMode = next.agentMode === 'approve' ? 'approve' : 'auto';
+    if (next.provider !== undefined) next.provider = next.provider === 'openrouter' ? 'openrouter' : 'agent';
     if (next.hours !== undefined) {
         const h = next.hours || {};
         next.hours = {

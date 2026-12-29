@@ -8,6 +8,7 @@ function buildSystemPrompt(config, { knowledge = '', products = [], columns = []
     const weekday = WEEKDAYS[now.getDay()];
     const parts = [
         (config.systemPrompt || 'Você é um assistente de atendimento no WhatsApp.')
+            .replaceAll('{DONO}', config.ownerName || 'o dono deste número')
             .replaceAll('{CURRENT_DATE}', today)
             .replaceAll('{DAY_OF_WEEK}', weekday)
     ];

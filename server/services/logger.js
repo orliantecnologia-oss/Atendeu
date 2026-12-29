@@ -8,7 +8,6 @@ const logFormat = printf(({ level, message, timestamp, ...meta }) => {
     return `${timestamp} [${level}]: ${message} ${Object.keys(meta).length ? JSON.stringify(meta) : ''}`;
 });
 
-// Use USER_DATA_PATH for logs in production (Program Files is read-only)
 const logDir = path.join(require('../config').DATA_DIR, 'logs');
 if (!fs.existsSync(logDir)) {
     try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ }

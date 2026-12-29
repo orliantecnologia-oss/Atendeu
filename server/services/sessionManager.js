@@ -10,7 +10,7 @@ const aiUsage = require('./aiUsage');
 const { normalizeSettings } = require('../utils/schedule');
 const db = require('../db/database');
 const { assertSafeUrl } = require('../utils/netGuard');
-const { MASTER_ADMIN_EMAIL } = require('../config');
+const { COMPANY } = require('./owner');
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const HEALING_INTERVAL_MS = 60000;
@@ -18,6 +18,12 @@ const HEALING_INTERVAL_MS = 60000;
 const SERVER_FIELDS = ['id', 'status', 'companyId', 'company_id'];
 // A tela gravava estes modelos em todo bot, sem ninguém escolher. Saíram da OpenRouter: vale o AI_MODEL.
 const RETIRED_MODELS = new Set(['deepseek/deepseek-r1', 'deepseek/deepseek-r1-0528:free']);
+
+const DEFAULT_PERSONA = `Você é o assistente virtual que cuida do WhatsApp de {DONO}.
+Seja cordial, breve e natural. Responda o que souber pelas instruções, pela base de conhecimento e pela conversa.
+Anote recados: quem falou, o que precisa e a urgência, e diga que vai avisar.
+Não confirme encontros, prazos, pagamentos, empréstimos nem favores em nome de {DONO}: diga que vai consultar.
+Assuntos íntimos, de saúde, dinheiro ou emergência: passe a conversa para {DONO}.`;
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -30,10 +36,9 @@ class SessionManager {
 
     async initialize() {
         const rows = await db.all('SELECT * FROM sessions');
-        const fallbackCompany = await this.findLegacyOwner();
         for (const row of rows) {
             try {
-                const companyId = row.company_id || fallbackCompany;
+                const companyId = row.company_id || COMPANY;
                 const config = { ...JSON.parse(row.config), id: row.id };
                 if (RETIRED_MODELS.has(config.model)) delete config.model;
                 await this.addSession(config, companyId);
@@ -44,24 +49,16 @@ class SessionManager {
         await db.run(
             `UPDATE quick_replies SET company_id = COALESCE(
                 (SELECT company_id FROM sessions WHERE sessions.id = quick_replies.session_id), ?) WHERE company_id IS NULL`,
-            [fallbackCompany]
+            [COMPANY]
         );
         this.healingTimer = setInterval(() => this.heal(), HEALING_INTERVAL_MS);
         console.log(`[SessionManager] ${this.sessions.size} sessões carregadas.`);
     }
 
-    /** Sessões antigas não guardavam o dono: vão para o administrador ou para a única empresa existente. */
-    async findLegacyOwner() {
-        const master = await db.get('SELECT company_id FROM users WHERE lower(email) = ?', [MASTER_ADMIN_EMAIL]);
-        if (master) return master.company_id;
-        const companies = await db.all('SELECT id FROM companies LIMIT 2');
-        return companies.length === 1 ? companies[0].id : null;
-    }
-
     heal() {
         for (const [id, { config, connection }] of this.sessions) {
-            // Com a IA desligada, o WhatsApp ainda serve às conversas manuais, campanhas e lembretes.
-            if ((config.active || connection.paired) && !connection.isBusy && !connection.stopped) {
+            // Com as respostas desligadas, o WhatsApp ainda serve às conversas manuais, campanhas e lembretes.
+            if (connection.paired && !connection.isBusy && !connection.stopped) {
                 console.log(`[SessionManager] Recuperando a sessão ${id}.`);
                 connection.wake().catch((err) => console.error(`[SessionManager] ${id}:`, err.message));
             }
@@ -89,7 +86,8 @@ class SessionManager {
                 onManualReply: (sock, msg) => {
                     const current = getConfig();
                     return current && handleManualReply(sock, msg, current, this.io);
-                }
+                },
+                onLoggedOut: () => this.onLoggedOut?.(config.id)
             },
             config.id,
             getConfig
@@ -97,7 +95,8 @@ class SessionManager {
         const session = { connection, config, companyId };
         this.sessions.set(config.id, session);
         await this.save(session);
-        connection.start().catch((err) => console.error(`[SessionManager] ${config.id}:`, err.message));
+        // Sem vínculo, o QR Code só é gerado quando alguém pede para conectar.
+        if (connection.hasCredentials()) connection.start().catch((err) => console.error(`[SessionManager] ${config.id}:`, err.message));
         return session;
     }
 
@@ -107,11 +106,16 @@ class SessionManager {
         return this.addSession(
             {
                 id: sessionId,
-                name: `Sessão ${sessionId}`,
-                active: false,
+                name: sessionId === 'principal' ? 'Meu WhatsApp' : `Sessão ${sessionId}`,
+                active: true,
+                provider: 'agent', // quem escreve é o Muse; 'openrouter' usa uma chave de API
+                agentMode: 'auto',
+                audience: 'list', // só responde a quem o dono autorizar
+                authorized: [],
+                ownerName: '',
                 apiKey: '',
-                systemPrompt: '',
-                signature: 'MultBot',
+                systemPrompt: DEFAULT_PERSONA,
+                signature: 'Assistente virtual',
                 objective: '',
                 restrictions: '',
                 greeting: '',
@@ -120,10 +124,7 @@ class SessionManager {
                 crmActive: true,
                 catalogEnabled: false,
                 schedulingEnabled: false,
-                efipay_client_id: '',
-                efipay_client_secret: '',
                 efipay_pix_key: '',
-                efipay_sandbox: false,
                 webhookEnabled: false,
                 webhookUrl: '',
                 apiExternalKey: `sk-${crypto.randomBytes(24).toString('hex')}`
@@ -142,9 +143,7 @@ class SessionManager {
     }
 
     canAccess(user, sessionId) {
-        const session = this.sessions.get(sessionId);
-        if (!session) return false;
-        return session.companyId ? session.companyId === user.companyId : user.isMaster;
+        return this.sessions.get(sessionId)?.companyId === user.companyId;
     }
 
     getSession(sessionId) {
@@ -191,19 +190,16 @@ class SessionManager {
             });
         }
 
-        const activated = next.active && !session.config.active;
         session.config = { ...session.config, ...next };
         await this.save(session);
         this.io.emit('configUpdated', { sessionId, config: session.config });
-        if (activated && !session.connection.isBusy) {
-            session.connection.start().catch((err) => console.error(`[SessionManager] ${sessionId}:`, err.message));
-        }
         return session.config;
     }
 
     /** Laboratório de Testes: mesmo prompt do atendimento real, sem executar os comandos. */
     async testSession(sessionId, message, history = []) {
         const { config } = this.sessions.get(sessionId);
+        if (config.provider !== 'openrouter') throw httpError(409, 'Quem responde é o Muse. Faça o teste na aba Muse.');
         const prompt = buildSystemPrompt(config, {
             knowledge: knowledgeBase.getRelevantContext(sessionId, message),
             products: config.catalogEnabled ? await catalogService.getAvailableProducts(sessionId) : []

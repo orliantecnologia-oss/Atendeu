@@ -1,0 +1,1 @@
+import"./rolldown-runtime-BLXQ4ufn.js";import{i,t}from"./react-lpUQQXDq.js";i();var n=t(),r=({name:i,type:t,className:r,style:e,size:a})=>n.jsx(`span`,{className:`${t===`outlined`?`material-icons-outlined`:`material-icons`} ${r||``}`,style:{...e,fontSize:a},children:i});export{r as t};

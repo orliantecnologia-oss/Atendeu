@@ -6,12 +6,9 @@ const path = require('path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multbot-test-'));
 Object.assign(process.env, {
     USER_DATA_PATH: dir,
-    MASTER_ADMIN_EMAIL: 'master@test.local',
     LOG_LEVEL: 'silent',
     NODE_ENV: 'production',
-    JWT_SECRET: 'segredo-somente-para-testes-automatizados-1234',
     TZ: 'America/Sao_Paulo',
-    MULTBOT_DESKTOP: '',
     ALLOW_PRIVATE_URLS: ''
 });
 console.log = () => {};

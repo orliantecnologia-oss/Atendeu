@@ -1,42 +1,30 @@
-const sqlite3 = require('sqlite3').verbose();
+const { DatabaseSync } = require('node:sqlite'); // embutido no Node: nada para compilar ou baixar na instalação
 const path = require('path');
-const fs = require('fs');
-require('../config');
+const { DATA_DIR } = require('../config');
 
-const DB_PATH = process.env.USER_DATA_PATH
-    ? path.join(process.env.USER_DATA_PATH, 'database.sqlite')
-    : path.join(__dirname, '../../database.sqlite');
+const DB_PATH = path.join(DATA_DIR, 'database.sqlite');
 
-console.log('[Database] Path:', DB_PATH);
-
-// Garante que o diretorio do banco existe
-const dbDir = path.dirname(DB_PATH);
-if (!fs.existsSync(dbDir)) {
-    console.log('[Database] Criando diretorio:', dbDir);
-    try {
-        fs.mkdirSync(dbDir, { recursive: true });
-    } catch (e) {
-        console.error('[Database] Erro ao criar diretorio:', e);
-    }
-}
+/** O SQLite do Node recusa undefined e booleanos; o sistema usa os dois. */
+const bind = (params) => params.map((value) => (value === undefined ? null : typeof value === 'boolean' ? Number(value) : value));
 
 class Database {
     constructor() {
         this.path = DB_PATH;
+        this.db = new DatabaseSync(DB_PATH, {
+            timeout: 5000,
+            enableForeignKeyConstraints: false, // ligado depois das migrações
+            enableDoubleQuotedStringLiterals: true
+        });
         // Quem usa o banco na inicialização deve aguardar db.ready.
-        this.ready = new Promise((resolve, reject) => {
-            this.db = new sqlite3.Database(DB_PATH, (err) => (err ? reject(err) : resolve()));
-        }).then(() => this.initialize());
+        this.ready = this.initialize();
         this.ready.catch((err) => console.error('[Database] Falha na inicialização:', err.message));
     }
 
     async initialize() {
         await this.run('PRAGMA journal_mode = WAL');
-        await this.run('PRAGMA busy_timeout = 5000');
         await this.createTables();
         await this.runMigrations();
         await this.run('PRAGMA foreign_keys = ON');
-        await this.seedAdminSettings();
         await this.seedQuickReplyCategories();
         console.log('[Database] Pronto.');
     }
@@ -312,18 +300,6 @@ class Database {
             )`,
             `CREATE INDEX IF NOT EXISTS idx_sched_appointments_session ON scheduling_appointments(session_id)`,
             `CREATE INDEX IF NOT EXISTS idx_sched_appointments_time ON scheduling_appointments(start_time)`,
-            `CREATE TABLE IF NOT EXISTS admin_settings (
-                key TEXT PRIMARY KEY,
-                value TEXT
-            )`,
-            `CREATE TABLE IF NOT EXISTS invoices (
-                txid TEXT PRIMARY KEY,
-                company_id TEXT NOT NULL,
-                plan_id TEXT NOT NULL,
-                status TEXT DEFAULT 'pending',
-                amount TEXT,
-                created_at INTEGER
-            )`,
             `CREATE TABLE IF NOT EXISTS contact_notes (
                 id TEXT PRIMARY KEY,
                 session_id TEXT NOT NULL,
@@ -399,6 +375,21 @@ class Database {
                 created_at INTEGER
             )`,
             `CREATE INDEX IF NOT EXISTS idx_automation_runs ON automation_runs(automation_id, chat_id, created_at)`,
+            // Conversas que esperam o agente (o Muse). Fica no banco porque a máquina dele pode dormir a qualquer momento.
+            `CREATE TABLE IF NOT EXISTS agent_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                message_id INTEGER NOT NULL,
+                handled_id INTEGER NOT NULL DEFAULT 0,
+                since INTEGER NOT NULL,
+                claimed_at INTEGER,
+                wakes INTEGER NOT NULL DEFAULT 0,
+                woken_at INTEGER,
+                rejected INTEGER NOT NULL DEFAULT 0,
+                draft TEXT,
+                UNIQUE (session_id, chat_id)
+            )`,
             `CREATE TABLE IF NOT EXISTS broadcast_scripts (
                 id TEXT PRIMARY KEY,
                 company_id TEXT,
@@ -411,28 +402,6 @@ class Database {
         ];
 
         for (const schema of schemas) await this.run(schema);
-    }
-
-    async seedAdminSettings() {
-        const defaults = {
-            efipay_client_id: '',
-            efipay_client_secret: '',
-            efipay_sandbox: 'true',
-            efipay_pix_key: '',
-            efipay_account_id: '',
-            efipay_card_active: 'false',
-            efipay_cert_file: 'certificado_producao.p12',
-            price_monthly: '97.00',
-            price_semiannual: '297.00',
-            price_annual: '497.00'
-        };
-        for (const [key, value] of Object.entries(defaults)) {
-            await this.run('INSERT OR IGNORE INTO admin_settings (key, value) VALUES (?, ?)', [key, value]);
-        }
-        // O envio de certificado sempre gravou certificado_producao.p12, mas o padrão apontava para outro nome.
-        await this.run(
-            "UPDATE admin_settings SET value = 'certificado_producao.p12' WHERE key = 'efipay_cert_file' AND value = 'certificado_efi.p12'"
-        );
     }
 
     async ensureColumn(table, column, definition) {
@@ -475,7 +444,10 @@ class Database {
         await this.ensureColumn('leads', 'away_sent_at', 'INTEGER');
         await this.ensureColumn('leads', 'waiting_alert_at', 'INTEGER');
         await this.ensureColumn('leads', 'radar_dismissed_at', 'INTEGER');
+        await this.ensureColumn('leads', 'paused_until', 'INTEGER');
         await this.ensureColumn('messages', 'source', 'TEXT');
+        await this.ensureColumn('messages', 'wa_id', 'TEXT');
+        await this.ensureColumn('messages', 'media', 'TEXT');
         await this.ensureColumn('followup_sequences', 'trigger_value', 'TEXT');
         await this.ensureColumn('followup_steps', 'delay_min', 'INTEGER');
         await this.ensureColumn('followup_steps', 'delay_max', 'INTEGER');
@@ -485,7 +457,6 @@ class Database {
         await this.ensureColumn('sessions', 'company_id', 'TEXT');
         await this.ensureColumn('quick_reply_categories', 'company_id', 'TEXT');
         await this.ensureColumn('quick_replies', 'company_id', 'TEXT');
-        await this.ensureColumn('invoices', 'amount', 'TEXT');
 
         // Sem a sessão, conversas do mesmo cliente com empresas diferentes se misturavam.
         if (await this.ensureColumn('messages', 'session_id', 'TEXT')) {
@@ -498,6 +469,7 @@ class Database {
 
         const indexes = [
             'idx_messages_session_chat ON messages(session_id, chat_id, timestamp)',
+            'idx_messages_wa ON messages(session_id, wa_id)',
             'idx_leads_session_chat ON leads(session_id, chat_id)',
             'idx_followup_jobs_due ON followup_jobs(status, next_run_at)',
             'idx_notifications_session ON notifications(session_id, is_read)',
@@ -527,46 +499,22 @@ class Database {
         }
     }
 
-    // Promisified Helper Methods
-    run(sql, params = []) {
-        return new Promise((resolve, reject) => {
-            this.db.run(sql, params, function (err) {
-                if (err) reject(err);
-                else resolve({ id: this.lastID, changes: this.changes });
-            });
-        });
+    async run(sql, params = []) {
+        const { lastInsertRowid, changes } = this.db.prepare(sql).run(...bind(params));
+        return { id: Number(lastInsertRowid), changes: Number(changes) };
     }
 
-    get(sql, params = []) {
-        return new Promise((resolve, reject) => {
-            this.db.get(sql, params, (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+    async get(sql, params = []) {
+        const row = this.db.prepare(sql).get(...bind(params));
+        return row && { ...row };
     }
 
-    all(sql, params = []) {
-        return new Promise((resolve, reject) => {
-            this.db.all(sql, params, (err, rows) => {
-                if (err) reject(err);
-                else resolve(rows);
-            });
-        });
+    async all(sql, params = []) {
+        return this.db.prepare(sql).all(...bind(params)).map((row) => ({ ...row }));
     }
 
-    close() {
-        return new Promise((resolve, reject) => {
-            this.db.close((err) => {
-                if (err) {
-                    console.error('[Database] Erro ao fechar:', err.message);
-                    reject(err);
-                } else {
-                    console.log('[Database] Conexão fechada.');
-                    resolve();
-                }
-            });
-        });
+    async close() {
+        this.db.close();
     }
 }
 

@@ -1,15 +1,13 @@
 {
-    "name": "mult-bot-ai-server",
-    "version": "3.0.0",
-    "description": "Backend server for MultBot",
+    "name": "multbot-pessoal-server",
+    "version": "4.0.0",
+    "description": "Servidor do MultBot pessoal, operado pelo Muse",
     "main": "index.js",
     "scripts": {
-        "start": "node index.js",
+        "start": "node --disable-warning=ExperimentalWarning index.js",
         "dev": "node --watch index.js",
         "lint": "eslint .",
-        "format": "prettier --write .",
-        "test": "node --test \"test/*.test.js\"",
-        "create-admin": "node scripts/create-admin.js"
+        "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
     },
     "dependencies": {
         "@whiskeysockets/baileys": "^7.3.1",
@@ -19,18 +17,17 @@
         "cors": "^2.8.5",
         "dotenv": "^18.0.10",
         "express": "^5.3.0",
+        "express-rate-limit": "^8.7.6",
+        "helmet": "^9.0.0",
+        "https-proxy-agent": "^7.0.7",
         "jsonwebtoken": "^9.0.3",
         "multer": "^2.5.0",
         "openai": "^7.82.1",
         "pdf-parse": "^2.4.5",
         "pino": "^10.4.0",
         "qrcode": "^1.5.4",
-        "sdk-node-apis-efi": "^2.0.1",
         "socket.io": "^4.8.4",
-        "sqlite3": "^6.0.1",
-        "winston": "^3.19.0",
-        "express-rate-limit": "^8.7.6",
-        "helmet": "^9.0.0"
+        "winston": "^3.19.0"
     },
     "devDependencies": {
         "@eslint/js": "^9.39.5",
@@ -38,13 +35,13 @@
         "eslint-config-prettier": "^10.1.8",
         "globals": "^17.2.0",
         "prettier": "^3.8.1",
-        "socket.io-client": "^4.8.4"
+        "socket.io-client": "^4.8.4",
+        "zod": "^4.6.6"
     },
     "engines": {
-        "node": ">=22.13.0"
+        "node": ">=22.16.0"
     },
     "overrides": {
-        "zod": "^4.6.6",
-        "tar": "^8.2.3"
+        "zod": "$zod"
     }
 }

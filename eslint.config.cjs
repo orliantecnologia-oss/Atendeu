@@ -11,7 +11,7 @@ module.exports = [
         // Ignore pattern for dist/build files handled by global ignores usually, but can be explicit here or in a separate object
     },
     {
-        ignores: ["dist/**", "test-results/**", "playwright-report/**", "dist-electron/**", "node_modules/**", "coverage/**", "temp_uploads/**", "server/**", "License Generator/**", "scripts/**", "tests/setup_load.js", "*.js", "electron/**", "eslint.config.cjs", "*.cjs"]
+        ignores: ["dist/**", "test-results/**", "playwright-report/**", "painel/**", "node_modules/**", "coverage/**", "temp_uploads/**", "server/**", "*.js", "eslint.config.cjs", "*.cjs"]
     },
     { languageOptions: { globals: globals.browser } },
     pluginJs.configs.recommended,

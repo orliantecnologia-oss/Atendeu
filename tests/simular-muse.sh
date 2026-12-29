@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Instala como o Muse instalaria e faz um ciclo completo com o gancho. Usa a pasta pessoal de quem roda: feito para o CI.
+set -euo pipefail
+raiz="$(cd "$(dirname "$0")/.." && pwd)"
+[ "${CI:-}" = "true" ] || { echo "Só no CI: instala na pasta pessoal."; exit 1; }
+
+git clone --quiet "file://$raiz" "$HOME/workspace/multbot"
+bash "$HOME/workspace/multbot/instalar.sh"
+export PATH="$HOME/.local/bin:$PATH"
+multbot status | grep "não conectado"
+ss -ltn | grep 3701 | grep -v 127.0.0.1 && { echo "porta exposta"; exit 1; }
+[ "$(stat -c %a "$HOME/.multbot")" = 700 ]
+
+# Imitação do ambiente dos ganchos.
+cat > "$HOME/hooks/runtime.sh" <<'FIM'
+silent() { echo "SILENCIO $1"; }
+wake() { echo "ACORDA $1"; }
+FIM
+export HATCH_HOOK_RUNTIME="$HOME/hooks/runtime.sh"
+gancho="$HOME/hooks/scripts/multbot.sh"
+"$gancho" | grep "^SILENCIO nada esperando"
+
+multbot testar "Oi, quem fala?"
+HATCH_HOOK_DRY_RUN=1 "$gancho" | grep "^SILENCIO would wake"
+"$gancho" | grep "^ACORDA MultBot: uma conversa"
+"$gancho" | grep "^SILENCIO"
+conversa="$(multbot proxima)"
+ref="$(sed -n 's/^CONVERSA \([^ ]*\).*/\1/p' <<<"$conversa")"
+multbot responder "$ref" <<'FIM'
+Oi! Aqui é o assistente virtual. "Tudo bem"? $HOME `date`
+FIM
+codigo=0; multbot proxima || codigo=$?
+[ "$codigo" -eq 2 ]
+
+# Caiu sozinho: o gancho religa. O dono parou: não religa.
+kill "$(pgrep -f 'server/index.js')"; sleep 2
+"$gancho" | grep "^SILENCIO"
+multbot status >/dev/null
+multbot parar
+"$gancho" | grep "^SILENCIO"
+sleep 1; ! pgrep -f 'server/index.js'
+
+mkdir -p "$HOME/workspace/ts-spaces/multbot-ab12"
+echo '{"slug":"multbot-ab12"}' > "$HOME/workspace/ts-spaces/multbot-ab12/space.json"
+multbot espaco multbot-ab12
+test -f "$HOME/workspace/ts-spaces/multbot-ab12/server/src/actions.ts"
+
+# Os endereços do WhatsApp respondem de verdade e geram um QR Code.
+multbot conectar | grep "QR Code pronto"
+file "$HOME/.multbot/qrcode.png" | grep PNG
+ps -o rss= -p "$(pgrep -f 'server/index.js')" | awk '{printf "Memória: %d MB\n", $1/1024; exit ($1 > 300000)}'
+multbot parar
+echo "Instalação e ciclo completos."

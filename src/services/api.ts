@@ -1,5 +1,4 @@
-const isElectron = typeof window !== 'undefined' && window.location.protocol === 'file:';
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || (isElectron ? 'http://localhost:3001' : '');
+const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || '';
 
 export const getApiUrl = (path: string): string => {
     const cleanPath = path.startsWith('/') ? path : `/${path}`;
@@ -9,16 +8,11 @@ export const getApiUrl = (path: string): string => {
 export const getSocketUrl = (): string => API_BASE_URL;
 
 const TOKEN_KEY = '@multbot_token';
-export const SUBSCRIPTION_EXPIRED = 'multbot:subscription-expired';
 
 export const getToken = (): string | null => localStorage.getItem(TOKEN_KEY);
+export const setToken = (token: string): void => localStorage.setItem(TOKEN_KEY, token);
 
-/** Apaga tudo que identifica a conta neste navegador. */
-export const clearSession = (): void => {
-    ['token', 'user', 'trial_ends', 'admin_logged', 'trial_viewed', 'selected_plan'].forEach((key) =>
-        localStorage.removeItem(`@multbot_${key}`)
-    );
-};
+export const clearSession = (): void => localStorage.removeItem(TOKEN_KEY);
 
 /** fetch para a API do MultBot. Não use com endereços externos: o token iria junto. */
 export const authFetch = async (url: string, options: RequestInit = {}): Promise<Response> => {
@@ -32,7 +26,6 @@ export const authFetch = async (url: string, options: RequestInit = {}): Promise
         clearSession();
         window.location.reload();
     }
-    if (res.status === 402) window.dispatchEvent(new Event(SUBSCRIPTION_EXPIRED));
     return res;
 };
 

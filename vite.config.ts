@@ -6,16 +6,16 @@ export default defineConfig({
     base: './',
     server: {
         port: 3000,
-        host: '0.0.0.0',
+        host: '127.0.0.1',
         proxy: {
             '/api': {
-                target: 'http://localhost:3001',
+                target: 'http://127.0.0.1:3701',
                 changeOrigin: true,
                 secure: false
             },
-            '/uploads': 'http://localhost:3001',
+            '/uploads': 'http://127.0.0.1:3701',
             '/socket.io': {
-                target: 'http://localhost:3001',
+                target: 'http://127.0.0.1:3701',
                 ws: true,
                 changeOrigin: true
             }
@@ -23,11 +23,15 @@ export default defineConfig({
     },
     plugins: [react()],
     resolve: {
-        alias: {
-            '@': path.resolve(import.meta.dirname, '.')
-        }
+        // O SDK dos Espaços só existe na máquina do Muse: os testes usam uma imitação.
+        alias: [
+            { find: '@hatch/space-sdk/client', replacement: path.resolve(import.meta.dirname, 'tests/unit/sdk-cliente-de-teste.ts') },
+            { find: '@hatch/space-sdk', replacement: path.resolve(import.meta.dirname, 'tests/unit/sdk-de-teste.ts') },
+            { find: '@space/privileged', replacement: path.resolve(import.meta.dirname, 'espaco/server/src/privileged.ts') }
+        ]
     },
     build: {
+        outDir: 'painel', // vai pronto no repositório: a máquina do Muse não precisa compilar
         rolldownOptions: {
             output: {
                 // Bibliotecas em arquivos próprios continuam no cache do navegador entre atualizações.
@@ -44,6 +48,6 @@ export default defineConfig({
         globals: true,
         environment: 'jsdom',
         setupFiles: './src/test/setup.ts',
-        exclude: ['**/node_modules/**', '**/dist/**', 'tests/e2e/**', 'server/**']
+        exclude: ['**/node_modules/**', '**/painel/**', 'tests/e2e/**', 'server/**']
     }
 });

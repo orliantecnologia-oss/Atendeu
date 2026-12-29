@@ -200,7 +200,7 @@ export const ApiIntegration: React.FC = () => {
                                 <h4 className="text-sm font-bold uppercase tracking-widest text-gray-500">Exemplo Javascript (Fetch)</h4>
                                 <pre className="text-[10px] text-green-300 bg-black/50 p-4 rounded-xl border border-white/5 overflow-x-auto">
 {`// Exemplo: Enviar presença "Digitando"
-fetch('http://SEU-IP:3001/api/external/send-presence', {
+fetch('http://127.0.0.1:3701/api/external/send-presence', {
   method: 'POST',
   headers: {
     'x-api-key': '${apiExternalKey || 'YOUR_KEY'}',

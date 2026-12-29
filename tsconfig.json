@@ -1,5 +1,10 @@
 {
     "compilerOptions": {
+        "paths": {
+            "@hatch/space-sdk/client": ["./tests/unit/sdk-cliente-de-teste.ts"],
+            "@hatch/space-sdk": ["./tests/unit/sdk-de-teste.ts"],
+            "@space/privileged": ["./espaco/server/src/privileged.ts"]
+        },
         "target": "ES2022",
         "useDefineForClassFields": true,
         "lib": ["ES2023", "DOM", "DOM.Iterable"],
@@ -19,10 +24,8 @@
         "noFallthroughCasesInSwitch": true,
         "allowJs": true,
         "esModuleInterop": true,
-        "paths": {
-            "@/*": ["./*"]
-        }
+        "types": ["node", "vite/client"]
     },
-    "include": ["src", "vite.config.ts", "types.ts", "tailwind.config.js", "postcss.config.js"],
-    "exclude": ["node_modules", "src/hooks/useFinancialData.ts"]
+    "include": ["src", "espaco", "tests", "vite.config.ts", "playwright.config.ts", "tailwind.config.js", "postcss.config.js"],
+    "exclude": ["node_modules"]
 }

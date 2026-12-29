@@ -1,4 +1,5 @@
 const db = require('../db/database');
+const agentQueue = require('./agent/queue');
 const chatHistory = require('./storage/chatHistory');
 const openRouterService = require('./ai/openrouter');
 const followupService = require('./followupService');
@@ -233,16 +234,18 @@ class CrmService {
     }
 
     /** waiting: o cliente ficou esperando uma pessoa. Sem isso, a conversa sumiria da vista da equipe. */
-    async setBotPaused(sessionId, chatId, paused, { waiting = false } = {}) {
+    async setBotPaused(sessionId, chatId, paused, { waiting = false, until = null } = {}) {
         await db.run(
             `UPDATE leads SET bot_paused = ?, needs_human_since = CASE WHEN ? THEN COALESCE(needs_human_since, ?) ELSE NULL END,
-                bot_resumed_at = CASE WHEN ? THEN bot_resumed_at ELSE ? END WHERE session_id = ? AND chat_id = ?`,
-            [paused ? 1 : 0, paused && waiting ? 1 : 0, Date.now(), paused ? 1 : 0, Date.now(), sessionId, chatId]
+                bot_resumed_at = CASE WHEN ? THEN bot_resumed_at ELSE ? END, paused_until = ? WHERE session_id = ? AND chat_id = ?`,
+            [paused ? 1 : 0, paused && waiting ? 1 : 0, Date.now(), paused ? 1 : 0, Date.now(), paused ? until : null, sessionId, chatId]
         );
+        if (paused) await agentQueue.close(sessionId, chatId); // uma pessoa assumiu: o agente não responde mais
     }
 
     /** Uma pessoa respondeu pelo painel. */
     async markAnswered(sessionId, chatId) {
+        await agentQueue.close(sessionId, chatId);
         await db.run('UPDATE leads SET needs_human_since = NULL WHERE session_id = ? AND chat_id = ?', [sessionId, chatId]);
     }
 

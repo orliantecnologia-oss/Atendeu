@@ -15,8 +15,7 @@ class TenantEmitter {
     emit(event, payload) {
         const sessionId = typeof payload === 'string' ? payload : payload?.sessionId;
         const companyId = payload?.companyId || this.resolveCompany(sessionId);
-        // Sessão antiga sem dono: só o administrador mestre recebe.
-        this.io.to(companyId ? TenantEmitter.room(companyId) : 'master').emit(event, payload);
+        if (companyId) this.io.to(TenantEmitter.room(companyId)).emit(event, payload);
     }
 }
 

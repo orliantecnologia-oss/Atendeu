@@ -1,17 +1,16 @@
-name: Build and Release
+name: Verificar
 on:
     push:
-        branches: ['main']
-        tags: ['v*']
+        branches: ['pessoal']
     pull_request:
-        branches: ['main']
+        branches: ['pessoal']
 
 permissions:
     contents: read
 
 jobs:
-    verificar:
-        runs-on: ubuntu-latest
+    codigo:
+        runs-on: ubuntu-24.04
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
@@ -25,6 +24,7 @@ jobs:
             - run: npm ci --prefix server
             - run: npm run typecheck
             - run: npm run lint -- --quiet
+            - run: npm run lint --prefix server -- --quiet
             - run: npm test
             - run: npm run test:server
             - run: npm run build
@@ -32,20 +32,14 @@ jobs:
             - run: npm run test:e2e
             - run: npm audit --omit=dev --audit-level=high --prefix server
 
-    desktop:
-        if: startsWith(github.ref, 'refs/tags/v')
-        needs: verificar
-        runs-on: windows-latest
-        permissions:
-            contents: write
+    # A mesma versão do Ubuntu e do Node da máquina do Muse, sem root.
+    instalacao:
+        runs-on: ubuntu-24.04
         steps:
             - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
             - uses: actions/setup-node@v4
               with:
-                  node-version: 24
-                  cache: npm
-            - run: npm ci
-            - run: npm ci --omit=dev --prefix server
-            - run: npm run electron:build
-              env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  node-version: 24.22.1
+            - run: bash tests/simular-muse.sh
