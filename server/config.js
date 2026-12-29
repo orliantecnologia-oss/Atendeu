@@ -44,6 +44,8 @@ module.exports = {
     JWT_SECRET: secret('.jwt_secret'),
     // Quem consegue ler este arquivo (o dono da máquina e o agente dele) opera o bot pela linha de comando.
     LOCAL_KEY: secret('.chave_local'),
+    // A do Espaço do Muse só abre as operações do painel. Uma cópia fica em ~/workspace, onde o Espaço consegue ler.
+    SPACE_KEY: secret('.chave_espaco'),
     ALLOWED_ORIGINS: list(process.env.ALLOWED_ORIGINS || ''),
     ALLOW_PRIVATE_URLS: process.env.ALLOW_PRIVATE_URLS === 'true',
     // Só para quem escolher a OpenRouter no lugar do agente.

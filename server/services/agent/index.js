@@ -9,6 +9,7 @@ const crmService = require('../crmService');
 const learningService = require('../learningService');
 const notificationService = require('../notificationService');
 const handler = require('../baileys/messageHandler');
+const files = require('./files');
 const { parseResponse } = require('../ai/commands');
 const { formatChat } = require('../../utils/phone');
 const { localDate, localTime } = require('../../utils/dates');
@@ -88,7 +89,7 @@ class AgentBridge {
         this.lastSeen.leitura = Date.now();
         const turns = await this.waiting();
         for (const turn of turns) {
-            if (turn.draft || !turn.reachable) continue;
+            if (turn.draft !== null || !turn.reachable) continue;
             if (await queue.claim(turn.id)) return this.present(turn);
         }
         const offline = turns.some((t) => !t.reachable);
@@ -123,6 +124,8 @@ ${past.length ? `Antes:\n${past.join('\n')}\n\n` : ''}Sem resposta:
 ${fresh.map(line).join('\n')}
 ===== FIM DOS DADOS ${mark} =====
 
+${this.mediaGuide(config, turn, fresh, mark)}
+
 ${approve ? 'O dono aprova antes: sua resposta vira um rascunho no painel.\n' : ''}Responda com (uma linha em branco separa duas mensagens):
 multbot responder ${turn.ref} <<'FIM_${mark}'
 sua resposta
@@ -132,9 +135,26 @@ Não precisa de resposta (um "ok", uma figurinha): multbot ignorar ${turn.ref}
 Precisa do dono: multbot passar ${turn.ref} "motivo curto"`;
     }
 
+    /** Como mandar voz e arquivos, e quando o dono quer voz. */
+    mediaGuide(config, turn, fresh, mark) {
+        const lines = [`ARQUIVOS: gere ou copie para ${files.OUTBOX} só o que este contato pode receber, e envie com
+multbot responder ${turn.ref} --arquivo nome.jpg <<'FIM_${mark}' (imagem, vídeo, áudio ou documento; repita --arquivo para mais; o texto vira a legenda)`];
+        const shelf = files.library();
+        if (shelf.length) lines.push(`Biblioteca do dono, que pode ser enviada quando fizer sentido (use --arquivo "biblioteca/nome"): ${shelf.join(', ')}`);
+        const { mode = 'never', name = '', style = '' } = config.voice || {};
+        const heard = /\.ogg$/i.test(fresh.at(-1)?.media || '');
+        if (mode === 'always' || (mode === 'match' && heard)) {
+            lines.push(`VOZ: o dono quer esta resposta em áudio, com a sua própria voz${name ? `, a voz ${JSON.stringify(name)}` : ''}${style ? `, neste estilo: ${JSON.stringify(style)}` : ''}.
+Gere o áudio com a ferramenta de voz do Muse, salve na pasta acima e envie com
+multbot responder ${turn.ref} --voz fala.mp3 <<'FIM_${mark}' (o texto da entrada é exatamente o que foi falado; ele não é enviado por escrito)
+Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro serviço de voz.`);
+        }
+        return lines.join('\n');
+    }
+
     // --- RESPOSTA ---
 
-    async answer(ref, input) {
+    async answer(ref, input, attachments = []) {
         const turn = await this.find(ref);
         const { config } = turn.session;
         this.lastSeen.resposta = Date.now();
@@ -143,12 +163,14 @@ Precisa do dono: multbot passar ${turn.ref} "motivo curto"`;
             return { codigo: 3, texto: `Não enviei: chegaram mensagens novas. Leia de novo e responda tudo junto.\n\n${await this.present(turn)}` };
         }
         const raw = String(input || '').trim();
-        if (!raw) throw fail(400, 'A resposta chegou vazia. Envie o texto pela entrada, como no exemplo de "multbot proxima".');
+        if (!raw && attachments.some((a) => a.voice)) throw fail(400, 'Com --voz, mande pela entrada o texto que foi falado: ele passa pela mesma conferência e fica no histórico.');
+        if (!raw && !attachments.length) throw fail(400, 'A resposta chegou vazia. Envie o texto pela entrada, como no exemplo de "multbot proxima".');
         if (raw.length > 6000) throw fail(400, 'Resposta longa demais para o WhatsApp. Resuma.');
         if (MACHINE.test(raw)) throw fail(400, 'Não enviei: a resposta cita comandos ou arquivos desta máquina. Escreva só o que o contato deve ler.');
 
         let response = parseResponse(raw);
-        if (!response.text && !response.commands.length) throw fail(400, 'A resposta não tem texto para enviar.');
+        if (!response.text && !response.commands.length && !attachments.length) throw fail(400, 'A resposta não tem texto para enviar.');
+        let media = await files.collect(attachments);
         const fresh = await queue.unanswered(turn.session_id, turn.chat_id);
         const question = fresh.map((m) => m.content).join('\n');
         const context = await handler.prepare(config, turn.chat_id, question);
@@ -164,18 +186,19 @@ Precisa do dono: multbot passar ${turn.ref} "motivo curto"`;
             }
             await learningService.recordGap(config.id, turn.chat_id, question);
             response = { text: handler.WILL_CONFIRM, commands: [] };
+            media = []; // os arquivos podem trazer o mesmo problema
         }
         if (config.agentMode === 'approve') {
-            await queue.saveDraft(turn.id, problems.length ? response.text : raw);
+            await queue.saveDraft(turn.id, problems.length ? response.text : raw, media);
             await notificationService.create(config.id, 'draft', `Resposta para ${turn.name || formatChat(turn.chat_id)} espera sua aprovação.`);
             this.changed(config.id);
             return { codigo: 0, texto: 'Rascunho salvo. O dono vai aprovar no painel ou pedindo a você.' };
         }
-        await this.send(turn, response, context, question);
+        await this.send(turn, response, context, question, media);
         return { codigo: 0, texto: problems.length ? 'Enviei "vou confirmar" no lugar, e a pergunta ficou guardada para o dono responder.' : 'Enviada.' };
     }
 
-    async send(turn, response, context, question) {
+    async send(turn, response, context, question, media = []) {
         const { config, connection } = turn.session;
         const { session_id: sessionId, chat_id: chatId } = turn;
         const lead = await crmService.getLead(sessionId, chatId);
@@ -191,7 +214,7 @@ Precisa do dono: multbot passar ${turn.ref} "motivo curto"`;
         if (this.sending.has(turn.id)) throw fail(409, 'Esta resposta já está sendo enviada.');
         this.sending.add(turn.id);
         try {
-            await handler.deliver({ sock, chatId, text: question, pushName: lead.name, config, io: this.io, response, previous: context.previous, ids: context.ids });
+            await handler.deliver({ sock, chatId, text: question, pushName: lead.name, config, io: this.io, response, previous: context.previous, ids: context.ids, media });
         } catch (err) {
             // Parte já chegou ao contato: tentar de novo repetiria a mensagem.
             if (!err.sentParts) {
@@ -209,11 +232,15 @@ Precisa do dono: multbot passar ${turn.ref} "motivo curto"`;
     async approve(ref, edited) {
         const turn = await this.find(ref);
         if (ref !== turn.ref) throw fail(409, 'Chegaram mensagens novas nesta conversa. O Muse vai escrever outra resposta.');
-        const raw = String(edited ?? turn.draft ?? '').trim();
-        if (!raw) throw fail(400, 'Não há rascunho para enviar.');
+        if (turn.draft === null) throw fail(400, 'Não há rascunho para enviar.');
+        const raw = String(edited ?? turn.draft).trim();
+        let media = JSON.parse(turn.files || '[]');
+        // O áudio já foi gravado: se o dono mudou as palavras, vale o que ele escreveu.
+        if (raw !== turn.draft.trim()) media = media.filter((item) => item.kind !== 'voice');
+        if (!raw && !media.length) throw fail(400, 'Escreva a resposta.');
         const response = parseResponse(raw);
         const question = (await queue.unanswered(turn.session_id, turn.chat_id)).map((m) => m.content).join('\n');
-        await this.send(turn, response, await handler.prepare(turn.session.config, turn.chat_id, question), question);
+        await this.send(turn, response, await handler.prepare(turn.session.config, turn.chat_id, question), question, media);
     }
 
     async ignore(ref) {
@@ -259,7 +286,7 @@ Precisa do dono: multbot passar ${turn.ref} "motivo curto"`;
     /** O agente não apareceu depois de vários avisos: a conversa passa para o dono em vez de sumir. */
     async giveUp(turns, now) {
         for (const turn of turns) {
-            if (turn.draft || queue.isClaimed(turn, now) || !queue.exhausted(turn, now)) continue;
+            if (turn.draft !== null || queue.isClaimed(turn, now) || !queue.exhausted(turn, now)) continue;
             await db.run('UPDATE leads SET needs_human_since = COALESCE(needs_human_since, ?) WHERE session_id = ? AND chat_id = ?', [
                 turn.since, turn.session_id, turn.chat_id
             ]);
@@ -298,6 +325,7 @@ Precisa do dono: multbot passar ${turn.ref} "motivo curto"`;
                 since: turn.since,
                 text: messages.map((m) => m.content).join('\n').slice(0, 1000),
                 draft: turn.draft,
+                files: JSON.parse(turn.files || '[]').map(({ name, kind }) => ({ name, kind })),
                 writing: queue.isClaimed(turn)
             });
         }
@@ -320,6 +348,12 @@ Precisa do dono: multbot passar ${turn.ref} "motivo curto"`;
             audience: config.audience === 'all' ? 'all' : 'list',
             authorized: config.authorized || [],
             ownerName: config.ownerName || '',
+            agent: Object.fromEntries(['signature', 'tone', 'length', 'emojis', 'objective', 'restrictions'].map((k) => [k, config[k] || ''])),
+            voice: { mode: 'never', name: '', style: '', ...config.voice },
+            voices: (config.voices || []).map(({ name, about, sample }) => ({ name, about, sample: !!sample })),
+            voiceProblem: config.voiceProblem || '',
+            library: files.library(),
+            libraryDir: files.LIBRARY,
             strangers: handler.listStrangers(config),
             lastSeen: this.lastSeen,
             queue: queueItems,

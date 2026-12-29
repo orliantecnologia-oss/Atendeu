@@ -3,8 +3,10 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const owner = require('../owner');
+const files = require('./files');
 const crmService = require('../crmService');
 const chatService = require('../chatService');
+const chatHistory = require('../storage/chatHistory');
 const db = require('../../db/database');
 const { parsePhone, parsePhones, formatPhone, formatChat, samePhone } = require('../../utils/phone');
 const { DATA_DIR, VERSION } = require('../../config');
@@ -19,6 +21,8 @@ ATENDER
   proxima                     mostra a próxima conversa e como responder
   aguardar [minutos]          espera chegar uma conversa e a mostra (padrão: 5)
   responder <código>          envia a resposta lida da entrada (<<'FIM' ... FIM)
+  responder <código> --voz fala.mp3        em áudio de voz; a entrada traz o texto falado
+  responder <código> --arquivo foto.jpg    com imagem, vídeo ou documento; a entrada é a legenda
   ignorar <código>            a conversa não precisa de resposta
   passar <código> "motivo"    deixa a conversa para o dono
 
@@ -34,12 +38,15 @@ CONFIGURAR (só a pedido do dono)
   dono "<nome>"               nome de quem é o WhatsApp
   persona                     lê as instruções de atendimento da entrada; sem entrada, mostra as atuais
   ensinar "<pergunta>" "<resposta>"
+  vozes                       lê da entrada as vozes que você consegue gerar, uma por linha:
+                              nome | descrição | arquivo de amostra (opcional)
+  vozes nenhuma "motivo"      avisa no painel que não dá para gerar voz
   testar "<mensagem>"         simula um contato, sem usar o WhatsApp
   conversas                   lista as conversas recentes
   ler <número>                mostra uma conversa
   aprovar <código>            envia o rascunho
   pausar | retomar <número>   tira ou devolve o robô a uma conversa
-  enviar <número>             manda uma mensagem do dono, lida da entrada
+  enviar <número>             manda uma mensagem do dono, lida da entrada (aceita --voz e --arquivo)
 
 SISTEMA
   iniciar | parar | reiniciar | log | painel | espaco <slug> | gancho [--ensaio] | ajuda`;
@@ -75,8 +82,10 @@ function createCommands(bridge, panel) {
                 `WhatsApp: ${whatsapp}${!s.connected && s.error ? ` - ${s.error}` : ''}`,
                 `Respostas: ${s.active ? 'ligadas' : 'desligadas'}, ${s.agentMode === 'approve' ? 'o dono aprova cada uma' : 'envio automático'}`,
                 `Responde a: ${audience}`,
-                `Esperando resposta: ${s.queue.filter((q) => !q.draft).length} | rascunhos para aprovar: ${s.queue.filter((q) => q.draft).length}`,
+                `Esperando resposta: ${s.queue.filter((q) => q.draft === null).length} | rascunhos para aprovar: ${s.queue.filter((q) => q.draft !== null).length}`,
                 `Gancho do Muse: ${s.lastSeen.gancho ? `ativo, última verificação ${ago(s.lastSeen.gancho)}` : 'ainda não rodou'}`,
+                `Voz: ${{ never: 'só por escrito', match: 'áudio responde áudio', always: 'sempre em áudio' }[s.voice.mode]}${s.voice.name ? ` (${s.voice.name})` : ''}`,
+                `Pasta para enviar arquivos: ${files.OUTBOX}`,
                 `Dados: ${DATA_DIR}`
             ].join('\n');
         },
@@ -144,6 +153,20 @@ function createCommands(bridge, panel) {
             await panel('persona', { texto: input });
             return 'Instruções de atendimento atualizadas.';
         },
+        async vozes([word, ...reason], input) {
+            if (/^nenhuma$/i.test(word || '')) {
+                await save({ voices: [], voiceProblem: reason.join(' ').slice(0, 300) || 'O Muse não conseguiu gerar áudio nesta conta.' });
+                files.pruneSamples([]);
+                return 'Avisei no painel que a voz não está disponível.';
+            }
+            const rows = String(input || '').split('\n').map((l) => l.split('|').map((p) => p.trim())).filter(([name]) => name).slice(0, 40);
+            if (!rows.length) return (bridge.main().config.voices || []).map((v) => `${v.name}${v.about ? ` | ${v.about}` : ''}`).join('\n') || 'Nenhuma voz cadastrada.';
+            const voices = [];
+            for (const [name, about = '', sample] of rows) voices.push({ name: name.slice(0, 80), about: about.slice(0, 160), sample: sample ? await files.saveSample(sample) : null });
+            await save({ voices, voiceProblem: '' });
+            files.pruneSamples(voices.map((v) => v.sample));
+            return `${voices.length} vozes no painel. O dono escolhe em Agente > Voz.`;
+        },
         async ensinar([question, answer]) {
             await panel('ensinar', { pergunta: question, resposta: answer });
             return 'Aprendido. Vale já na próxima resposta.';
@@ -154,7 +177,7 @@ function createCommands(bridge, panel) {
             if (text) return text;
             return { codigo: EMPTY, texto: text === null ? 'Há conversas esperando, mas o WhatsApp está desconectado. Nada a fazer agora.' : 'Nenhuma conversa esperando. Pode parar.' };
         },
-        responder: ([ref], input) => bridge.answer(ref, input),
+        responder: ([ref], input, attachments) => bridge.answer(ref, input, attachments),
         async ignorar([ref]) {
             await bridge.ignore(ref);
             return 'Certo, sem resposta.';
@@ -196,9 +219,10 @@ function createCommands(bridge, panel) {
             await crmService.setBotPaused(sessionId, chatId, false);
             return `O robô voltou à conversa com ${formatChat(chatId)}.`;
         },
-        async enviar([number], input) {
+        async enviar([number], input, attachments = []) {
             const text = String(input || '').trim();
-            if (!text) throw fail(400, 'Envie o texto pela entrada.');
+            const media = await files.collect(attachments);
+            if (!text && !media.length) throw fail(400, 'Envie o texto pela entrada.');
             const chat = await findChat(number);
             const { connection } = manager.getSession(chat.sessionId);
             if (!connection.isConnected) throw fail(503, 'O WhatsApp está desconectado.');
@@ -209,7 +233,14 @@ function createCommands(bridge, panel) {
                 chatId = found.jid.endsWith('@s.whatsapp.net') ? found.jid : `${chat.phone}@s.whatsapp.net`;
                 await crmService.trackInteraction(chat.sessionId, chatId, formatPhone(chat.phone), null);
             }
-            await chatService.sendMessage(chat.sessionId, chatId, text, 'text', {}, manager);
+            const sock = connection.getSocket();
+            const voice = media.some((item) => item.kind === 'voice');
+            const captioned = !voice && media.length === 1 && files.canCaption(media[0]);
+            if (text && !voice && !captioned) await chatService.sendMessage(chat.sessionId, chatId, text, 'text', {}, manager);
+            for (const item of media) {
+                await sock.sendMessage(chatId, files.payload(item, captioned ? text : ''));
+                await chatHistory.addMessage(chat.sessionId, chatId, 'assistant', files.describe(item, voice || captioned ? text : ''));
+            }
             return `Enviada para ${formatChat(chatId)}.`;
         },
 
@@ -220,11 +251,11 @@ function createCommands(bridge, panel) {
         }
     };
 
-    return async function run(name, args = [], input = '') {
+    return async function run(name, args = [], input = '', attachments = []) {
         const command = String(name || 'ajuda').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
         if (!Object.hasOwn(table, command)) return { codigo: 1, texto: `Comando desconhecido: ${String(name).slice(0, 40)}\n\n${HELP}` };
         try {
-            const result = await table[command](args.map(String), input);
+            const result = await table[command](args.map(String), input, attachments);
             return typeof result === 'string' ? { codigo: 0, texto: result } : result;
         } catch (err) {
             if (!err.status) console.error(`[Comando ${command}]`, err);

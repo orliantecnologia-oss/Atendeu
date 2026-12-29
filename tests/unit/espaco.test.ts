@@ -26,7 +26,8 @@ const ctx = (isOwner?: boolean) => ({
 const pedir = (op: string, dono?: boolean, args = '{}') => Actions.multbot.handler(ctx(dono), { op, args });
 
 beforeAll(async () => {
-    process.env.USER_DATA_PATH = pasta;
+    process.env.MULTBOT_ARQUIVO_CHAVE = path.join(pasta, 'chave');
+    process.env.HOME = pasta;
     await new Promise<void>((ok) => servidor.listen(0, '127.0.0.1', ok));
     process.env.MULTBOT_PORTA = String((servidor.address() as any).port);
 });
@@ -35,8 +36,8 @@ afterAll(() => {
 });
 
 test('Espaço: sem instalação avisa, com a chave repassa o pedido e o estado', async () => {
-    expect((await pedir('estado', true)).erro).toMatch(/ainda não foi instalado/);
-    fs.writeFileSync(path.join(pasta, '.chave_local'), 'chave-de-teste\n');
+    expect((await pedir('estado', true)).erro).toMatch(/não conseguiu ler a chave.*ENOENT/);
+    fs.writeFileSync(path.join(pasta, 'chave'), 'chave-de-teste\n');
     const r = await pedir('autorizar', true, '{"numeros":"11 98765-4321"}');
     expect(r).toEqual({ ok: true, estado: '{"connected":false}', erro: null });
     expect(recebidos).toEqual([{ chave: 'chave-de-teste', corpo: { op: 'autorizar', args: { numeros: '11 98765-4321' } } }]);
@@ -53,5 +54,5 @@ test('Espaço: visitante não chega ao MultBot, e a chave nunca volta ao navegad
 
 test('Espaço: MultBot desligado vira uma explicação, não um erro', async () => {
     process.env.MULTBOT_PORTA = '1';
-    expect((await pedir('estado', true)).erro).toMatch(/desligado/);
+    expect((await pedir('estado', true)).erro).toMatch(/não respondeu/);
 });

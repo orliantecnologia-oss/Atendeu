@@ -18,9 +18,17 @@ export interface Estado {
   authorized: string[];
   ownerName: string;
   persona: string;
+  agent: { signature: string; tone: string; length: string; emojis: string; objective: string; restrictions: string };
+  voice: { mode: "never" | "match" | "always"; name: string; style: string };
+  voices: { name: string; about: string; sample: boolean }[];
+  voiceProblem: string;
+  sample: { name: string; url: string } | null;
+  library: string[];
+  libraryDir: string;
+  taught: { id: string; question: string; answer: string }[];
   strangers: { phone: string; name: string; at: number }[];
   lastSeen: { gancho: number | null; leitura: number | null; resposta: number | null };
-  queue: { ref: string; name: string; phone: string; since: number; text: string; draft: string | null; writing: boolean }[];
+  queue: { ref: string; name: string; phone: string; since: number; text: string; draft: string | null; files: { name: string; kind: string }[]; writing: boolean }[];
   test: { role: string; content: string; timestamp: number }[];
   conversations: { chat: string; name: string; phone: string; paused: boolean; needsYou: boolean; last: string; at: number }[];
   messages: { id: number; role: string; content: string; timestamp: number }[];
@@ -47,7 +55,7 @@ export function Painel({ chamar }: { chamar: Chamar }) {
   const [erro, setErro] = useState("");
   const [foraDoAr, setForaDoAr] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const [aba, setAba] = useState<"inicio" | "conversas" | "ajustes">("inicio");
+  const [aba, setAba] = useState<"inicio" | "agente" | "conversas" | "ajustes">("inicio");
   const [aberta, setAberta] = useState<string | null>(null);
   const pedido = useRef(0);
 
@@ -105,7 +113,7 @@ export function Painel({ chamar }: { chamar: Chamar }) {
     );
   }
 
-  const rascunhos = estado.queue.filter((q) => q.draft).length;
+  const rascunhos = estado.queue.filter((q) => q.draft !== null).length;
   const situacao = estado.connected ? (estado.active ? "Respondendo" : "Conectado, respostas desligadas") : estado.paired ? "Reconectando" : "WhatsApp não conectado";
   return (
     <div className="mb" aria-busy={ocupado}>
@@ -135,7 +143,7 @@ export function Painel({ chamar }: { chamar: Chamar }) {
       ) : (
         <>
           <nav className="mb-abas">
-            {([["inicio", "Início"], ["conversas", "Conversas"], ["ajustes", "Ajustes"]] as const).map(([id, nome]) => (
+            {([["inicio", "Início"], ["agente", "Agente"], ["conversas", "Conversas"], ["ajustes", "Ajustes"]] as const).map(([id, nome]) => (
               <button key={id} aria-current={aba === id ? "page" : undefined} onClick={() => setAba(id)}>
                 {nome}
                 {id === "inicio" && rascunhos > 0 && <b className="mb-conta">{rascunhos}</b>}
@@ -143,6 +151,7 @@ export function Painel({ chamar }: { chamar: Chamar }) {
             ))}
           </nav>
           {aba === "inicio" && <Inicio estado={estado} fazer={fazer} ocupado={ocupado} />}
+          {aba === "agente" && <Agente estado={estado} fazer={fazer} ocupado={ocupado} />}
           {aba === "conversas" && <Conversas estado={estado} fazer={fazer} ocupado={ocupado} aberta={aberta} abrir={setAberta} />}
           {aba === "ajustes" && <Ajustes estado={estado} fazer={fazer} ocupado={ocupado} />}
         </>
@@ -292,14 +301,19 @@ function Espera({ item, fazer, ocupado }: { item: Estado["queue"][number]; fazer
     <li>
       <div className="mb-entre">
         <b>{item.name}</b>
-        <small className="mb-fraco">{item.draft ? "Rascunho pronto" : item.writing ? "Muse escrevendo" : `Desde ${hora(item.since)}`}</small>
+        <small className="mb-fraco">{item.draft !== null ? "Rascunho pronto" : item.writing ? "Muse escrevendo" : `Desde ${hora(item.since)}`}</small>
       </div>
       <p className="mb-texto">{item.text}</p>
-      {item.draft && (
+      {item.draft !== null && (
         <>
           <textarea aria-label={`Resposta para ${item.name}`} rows={4} value={texto} onChange={(e) => setTexto(e.target.value)} />
+          {item.files.length > 0 && (
+            <p className="mb-fraco">
+              Vai junto: {item.files.map((f) => (f.kind === "voice" ? "áudio com este texto falado (se você mudar o texto, vai por escrito)" : f.name)).join(", ")}
+            </p>
+          )}
           <div className="mb-linha">
-            <button className="mb-principal" disabled={ocupado || !texto.trim()} onClick={() => fazer("aprovar", { ref: item.ref, texto })}>Enviar</button>
+            <button className="mb-principal" disabled={ocupado || (!texto.trim() && !item.files.length)} onClick={() => fazer("aprovar", { ref: item.ref, texto })}>Enviar</button>
             <button disabled={ocupado} onClick={() => fazer("ignorar", { ref: item.ref })}>Não responder</button>
           </div>
         </>
@@ -372,17 +386,7 @@ function Conversas({ estado, fazer, ocupado, aberta, abrir }: Parte & { aberta: 
 }
 
 function Ajustes({ estado, fazer, ocupado }: Parte) {
-  const [nome, setNome] = useState(estado.ownerName);
-  const [persona, setPersona] = useState(estado.persona);
-  const [pergunta, setPergunta] = useState("");
-  const [resposta, setResposta] = useState("");
-  const [salvo, setSalvo] = useState("");
   const [sair, setSair] = useState(false);
-  const enviar = (aviso: string, acao: () => Promise<boolean>) => async (e: FormEvent) => {
-    e.preventDefault();
-    setSalvo("");
-    if (await acao()) setSalvo(aviso);
-  };
   return (
     <>
       <section className="mb-cartao">
@@ -392,37 +396,6 @@ function Ajustes({ estado, fazer, ocupado }: Parte) {
           <Opcao nome="modo" marcada={estado.agentMode === "approve"} trava={ocupado} escolher={() => fazer("modo", { valor: "approve" })} titulo="Eu aprovo antes" texto="Cada resposta espera por você no Início." />
         </div>
       </section>
-      <section className="mb-cartao">
-        <h2>Instruções para o Muse</h2>
-        <form onSubmit={enviar("Instruções salvas.", async () => (await fazer("dono", { nome })) && fazer("persona", { texto: persona }))}>
-          <label htmlFor="mb-dono">Seu nome</label>
-          <input id="mb-dono" value={nome} onChange={(e) => setNome(e.target.value)} maxLength={80} />
-          <label htmlFor="mb-persona">Como ele deve atender</label>
-          <textarea id="mb-persona" rows={9} value={persona} onChange={(e) => setPersona(e.target.value)} maxLength={12000} />
-          <small className="mb-fraco">{"{DONO}"} vira o seu nome.</small>
-          <button className="mb-principal" disabled={ocupado}>Salvar instruções</button>
-        </form>
-      </section>
-      <section className="mb-cartao">
-        <h2>Ensinar uma resposta</h2>
-        <form
-          onSubmit={enviar("Resposta ensinada.", async () => {
-            const ok = await fazer("ensinar", { pergunta, resposta });
-            if (ok) {
-              setPergunta("");
-              setResposta("");
-            }
-            return ok;
-          })}
-        >
-          <label htmlFor="mb-pergunta">Quando perguntarem</label>
-          <input id="mb-pergunta" value={pergunta} onChange={(e) => setPergunta(e.target.value)} placeholder="Qual é o endereço do escritório?" required />
-          <label htmlFor="mb-resposta">Responder com</label>
-          <textarea id="mb-resposta" rows={3} value={resposta} onChange={(e) => setResposta(e.target.value)} required />
-          <button disabled={ocupado}>Ensinar</button>
-        </form>
-      </section>
-      {salvo && <p className="mb-aviso mb-bom" role="status">{salvo}</p>}
       <section className="mb-cartao mb-entre">
         <span>{sair ? "Desvincular este WhatsApp? Para voltar, será preciso ler outro QR Code." : "Trocar de número ou parar de usar"}</span>
         <span className="mb-linha">
@@ -431,6 +404,228 @@ function Ajustes({ estado, fazer, ocupado }: Parte) {
         </span>
       </section>
     </>
+  );
+}
+
+const TONS = [
+  ["Acolhedor", "Acolhedor e gentil. Mostre que entendeu a pessoa antes de responder."],
+  ["Profissional", "Profissional e educado, sem gírias nem intimidade."],
+  ["Descontraído", "Descontraído, como quem conversa com um amigo, sem exagerar nas gírias."],
+  ["Direto", "Direto e objetivo, sem rodeios, mas sempre educado."],
+  ["Animado", "Animado e positivo, com energia, sem parecer propaganda."],
+] as const;
+
+const MODELOS = [
+  {
+    nome: "Assistente pessoal",
+    persona: "Você é o assistente virtual que cuida do WhatsApp de {DONO}. Responda o que souber, anote recados com quem falou, o assunto e a urgência, e diga que vai avisar.",
+    objetivo: "Resolver o que for simples e deixar {DONO} só com o que importa.",
+    limites: "Não confirme encontros, prazos, pagamentos nem favores em nome de {DONO}. Assuntos íntimos, de saúde, dinheiro ou emergência: passe a conversa para {DONO}.",
+  },
+  {
+    nome: "Atendimento de negócio",
+    persona: "Você atende os clientes de {DONO} pelo WhatsApp. Entenda o que a pessoa precisa, tire dúvidas com as respostas ensinadas e a base de conhecimento, e conduza para o próximo passo.",
+    objetivo: "Saber o nome, a necessidade e o prazo do cliente, e deixar tudo pronto para {DONO} fechar.",
+    limites: "Não invente preços, descontos nem prazos. Reclamação séria ou pedido de reembolso: passe a conversa para {DONO}.",
+  },
+  {
+    nome: "Só recados",
+    persona: "Você anota recados para {DONO}, que não pode atender agora. Pergunte o nome, o assunto e se é urgente, e agradeça.",
+    objetivo: "Anotar o recado completo em poucas mensagens.",
+    limites: "Não responda sobre a vida, a agenda ou o trabalho de {DONO}. Se for urgente, passe a conversa para {DONO}.",
+  },
+];
+
+function Agente({ estado, fazer, ocupado }: Parte) {
+  const inicial = {
+    dono: estado.ownerName,
+    persona: estado.persona,
+    assinatura: estado.agent.signature,
+    tom: estado.agent.tone,
+    tamanho: estado.agent.length,
+    emojis: estado.agent.emojis,
+    objetivo: estado.agent.objective,
+    limites: estado.agent.restrictions,
+  };
+  const [f, setF] = useState(inicial);
+  const [salvo, setSalvo] = useState("");
+  const [mudou, setMudou] = useState(false);
+  const mudar = (parte: Partial<typeof f>) => {
+    setF({ ...f, ...parte });
+    setMudou(true);
+    setSalvo("");
+  };
+  const salvar = async (e: FormEvent) => {
+    e.preventDefault();
+    if (await fazer("agente", f)) {
+      setMudou(false);
+      setSalvo("Salvo. Vale já na próxima resposta.");
+    }
+  };
+  return (
+    <>
+      <form onSubmit={salvar}>
+        <section className="mb-cartao">
+          <h2>Quem atende</h2>
+          <div className="mb-dupla">
+            <Campo id="dono" rotulo="Seu nome" valor={f.dono} mudar={(dono) => mudar({ dono })} max={80} />
+            <Campo id="assinatura" rotulo="Nome no topo das respostas" valor={f.assinatura} mudar={(assinatura) => mudar({ assinatura })} max={60} dica="Deixe vazio para não mostrar." />
+          </div>
+        </section>
+
+        <section className="mb-cartao">
+          <h2>Tom de voz</h2>
+          <div className="mb-chips" role="group" aria-label="Tons prontos">
+            {TONS.map(([nome, texto]) => (
+              <button type="button" key={nome} aria-pressed={f.tom === texto} onClick={() => mudar({ tom: f.tom === texto ? "" : texto })}>{nome}</button>
+            ))}
+          </div>
+          <Campo id="tom" rotulo="Ou descreva com as suas palavras" valor={f.tom} mudar={(tom) => mudar({ tom })} max={600} linhas={2} />
+          <div className="mb-dupla">
+            <Escolha id="tamanho" rotulo="Tamanho das respostas" valor={f.tamanho} mudar={(tamanho) => mudar({ tamanho })} opcoes={[["", "O Muse decide"], ["curta", "Curtas"], ["media", "Médias"], ["completa", "Completas"]]} />
+            <Escolha id="emojis" rotulo="Emojis" valor={f.emojis} mudar={(emojis) => mudar({ emojis })} opcoes={[["", "O Muse decide"], ["nunca", "Nunca"], ["poucos", "Poucos"], ["livre", "À vontade"]]} />
+          </div>
+        </section>
+
+        <section className="mb-cartao">
+          <h2>Como ele deve atuar</h2>
+          <div className="mb-chips" role="group" aria-label="Começar por um modelo">
+            {MODELOS.map((m) => (
+              <button
+                type="button"
+                key={m.nome}
+                onClick={() => mudar({ persona: m.persona, objetivo: m.objetivo, limites: m.limites })}
+              >
+                {m.nome}
+              </button>
+            ))}
+          </div>
+          <Campo id="persona" rotulo="Prompt de atuação" valor={f.persona} mudar={(persona) => mudar({ persona })} max={12000} linhas={8} dica="{DONO} vira o seu nome." />
+          <Campo id="objetivo" rotulo="Objetivo de cada conversa" valor={f.objetivo} mudar={(objetivo) => mudar({ objetivo })} max={3000} linhas={3} />
+          <Campo id="limites" rotulo="O que ele nunca deve fazer" valor={f.limites} mudar={(limites) => mudar({ limites })} max={3000} linhas={4} />
+        </section>
+        <div className="mb-salvar">
+          <button className="mb-principal" disabled={ocupado || !mudou}>Salvar agente</button>
+          <span role="status">{salvo || (mudou ? "Há mudanças não salvas." : "")}</span>
+        </div>
+      </form>
+      <Voz estado={estado} fazer={fazer} ocupado={ocupado} />
+      <Respostas estado={estado} fazer={fazer} ocupado={ocupado} />
+      <section className="mb-cartao">
+        <h2>Arquivos que ele pode enviar</h2>
+        {estado.library.length ? (
+          <ul className="mb-lista">{estado.library.map((nome) => <li key={nome}>{nome}</li>)}</ul>
+        ) : (
+          <p className="mb-fraco">Nenhum arquivo na biblioteca.</p>
+        )}
+        <p className="mb-fraco">Para incluir imagem, vídeo, áudio ou documento, mande o arquivo na conversa com o Muse e diga: "guarde na biblioteca do MultBot".</p>
+      </section>
+      <section className="mb-cartao">
+        <h2>Experimentar</h2>
+        <Teste estado={estado} fazer={fazer} ocupado={ocupado} />
+        {mudou && <p className="mb-fraco">Salve antes: o teste usa a última versão salva.</p>}
+      </section>
+    </>
+  );
+}
+
+function Voz({ estado, fazer, ocupado }: Parte) {
+  const { mode, name, style } = estado.voice;
+  const [estilo, setEstilo] = useState(style);
+  const [nome, setNome] = useState(name);
+  const salvar = (parte: { modo?: string; nome?: string; estilo?: string }) => fazer("voz", { modo: mode, nome: name, estilo: style, ...parte });
+  return (
+    <section className="mb-cartao">
+      <h2>Respostas em áudio, com a voz do Muse</h2>
+      <div className="mb-opcoes">
+        <Opcao nome="voz" marcada={mode === "never"} trava={ocupado} escolher={() => salvar({ modo: "never" })} titulo="Só por escrito" texto="Nunca manda áudio de voz." />
+        <Opcao nome="voz" marcada={mode === "match"} trava={ocupado} escolher={() => salvar({ modo: "match" })} titulo="Áudio responde áudio" texto="Se a pessoa mandar áudio, ele responde em áudio." />
+        <Opcao nome="voz" marcada={mode === "always"} trava={ocupado} escolher={() => salvar({ modo: "always" })} titulo="Sempre em áudio" texto="Gasta mais da sua cota do Muse." />
+      </div>
+      {estado.voiceProblem && <p className="mb-aviso">O Muse avisou que não conseguiu gerar voz: {estado.voiceProblem} As respostas seguem por escrito.</p>}
+      {estado.voices.length > 0 ? (
+        <ul className="mb-vozes">
+          {estado.voices.map((v) => (
+            <li key={v.name}>
+              <Opcao nome="qual-voz" marcada={name === v.name} trava={ocupado} escolher={() => { setNome(v.name); void salvar({ nome: v.name }); }} titulo={v.name} texto={v.about} />
+              {v.sample && <button disabled={ocupado} onClick={() => fazer("amostra", { nome: v.name })}>Ouvir</button>}
+              {estado.sample?.name === v.name && <audio src={estado.sample.url} controls autoPlay />}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mb-fraco">As vozes que a sua conta oferece aparecem aqui. Peça ao Muse: "cadastre no MultBot as vozes que você consegue gerar, com amostras".</p>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void salvar({ nome, estilo });
+        }}
+      >
+        <div className="mb-dupla">
+          <Campo id="voz" rotulo="Nome da voz" valor={nome} mudar={setNome} max={80} />
+          <Campo id="estilo" rotulo="Jeito de falar" valor={estilo} mudar={setEstilo} max={300} />
+        </div>
+        <button disabled={ocupado || (nome === name && estilo === style)}>Salvar voz</button>
+      </form>
+    </section>
+  );
+}
+
+function Respostas({ estado, fazer, ocupado }: Parte) {
+  const [pergunta, setPergunta] = useState("");
+  const [resposta, setResposta] = useState("");
+  const ensinar = async (e: FormEvent) => {
+    e.preventDefault();
+    if (await fazer("ensinar", { pergunta, resposta })) {
+      setPergunta("");
+      setResposta("");
+    }
+  };
+  return (
+    <section className="mb-cartao">
+      <h2>Respostas ensinadas</h2>
+      {estado.taught.length > 0 && (
+        <ul className="mb-lista">
+          {estado.taught.map((t) => (
+            <li key={t.id}>
+              <div className="mb-entre">
+                <b>{t.question}</b>
+                <button aria-label={`Apagar a resposta para: ${t.question}`} disabled={ocupado} onClick={() => fazer("esquecer", { id: t.id })}>Apagar</button>
+              </div>
+              <p className="mb-texto">{t.answer}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={ensinar}>
+        <Campo id="pergunta" rotulo="Quando perguntarem" valor={pergunta} mudar={setPergunta} max={300} obrigatorio />
+        <Campo id="resposta" rotulo="Responder com" valor={resposta} mudar={setResposta} max={3000} linhas={3} obrigatorio />
+        <button disabled={ocupado}>Ensinar</button>
+      </form>
+    </section>
+  );
+}
+
+function Campo(p: { id: string; rotulo: string; valor: string; mudar: (v: string) => void; max: number; linhas?: number; dica?: string; obrigatorio?: boolean }) {
+  const comum = { id: `mb-${p.id}`, value: p.valor, maxLength: p.max, required: p.obrigatorio };
+  return (
+    <div>
+      <label htmlFor={comum.id}>{p.rotulo}</label>
+      {p.linhas ? <textarea {...comum} rows={p.linhas} onChange={(e) => p.mudar(e.target.value)} /> : <input {...comum} onChange={(e) => p.mudar(e.target.value)} />}
+      {p.dica && <small className="mb-fraco">{p.dica}</small>}
+    </div>
+  );
+}
+
+function Escolha(p: { id: string; rotulo: string; valor: string; mudar: (v: string) => void; opcoes: [string, string][] }) {
+  return (
+    <div>
+      <label htmlFor={`mb-${p.id}`}>{p.rotulo}</label>
+      <select id={`mb-${p.id}`} value={p.valor} onChange={(e) => p.mudar(e.target.value)}>
+        {p.opcoes.map(([valor, nome]) => <option key={valor} value={valor}>{nome}</option>)}
+      </select>
+    </div>
   );
 }
 

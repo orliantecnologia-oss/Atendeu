@@ -13,6 +13,7 @@ const notesService = require('../notesService');
 const learningService = require('../learningService');
 const orderService = require('../orderService');
 const mediaStore = require('../mediaStore');
+const files = require('../agent/files');
 const agentQueue = require('../agent/queue');
 const aiUsage = require('../aiUsage');
 const guardrails = require('../ai/guardrails');
@@ -375,7 +376,7 @@ async function prepare(config, chatId, text) {
 }
 
 /** Executa os comandos da resposta e envia o texto, um parágrafo por mensagem. */
-async function deliver({ sock, chatId, text, pushName, config, io, response, previous, ids }) {
+async function deliver({ sock, chatId, text, pushName, config, io, response, previous, ids, media = [] }) {
     const say = async (message) => {
         await sock.sendMessage(chatId, { text: message });
         await chatHistory.addMessage(config.id, chatId, 'assistant', message);
@@ -384,12 +385,18 @@ async function deliver({ sock, chatId, text, pushName, config, io, response, pre
     const visible = config.guardrails === false ? response.text : guardrails.stripIds(response.text, ids);
     let paragraphs = visible.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
     if (config.guardrails !== false) paragraphs = guardrails.dropRepeated(paragraphs, previous);
+    // Com áudio de voz, o texto é o que foi falado: fica no histórico, mas não é enviado de novo por escrito.
+    const voice = media.find((item) => item.kind === 'voice');
+    if (voice) paragraphs = [];
+    // Um texto só e um arquivo só: vai como legenda.
+    const caption = !voice && media.length === 1 && paragraphs.length === 1 && paragraphs[0].length <= 900 && files.canCaption(media[0]) ? paragraphs.shift() : '';
     paragraphs.push(...notices); // avisos do sistema ("horário ocupado") saem sempre, mesmo repetidos
     // A IA prometeu verificar algo: alguém precisa ficar sabendo.
     if (!response.commands.some((c) => c.name === 'UNKNOWN') && response.text !== WILL_CONFIRM && guardrails.admitsUnknown(visible)) {
         await learningService.recordGap(config.id, chatId, text);
     }
 
+    let sentParts = 0;
     for (const [i, paragraph] of paragraphs.entries()) {
         const typing = Math.min(Math.max(paragraph.length * 40, 800), 5000) + Math.random() * 400;
         await sock.sendPresenceUpdate('composing', chatId).catch(() => {});
@@ -398,9 +405,22 @@ async function deliver({ sock, chatId, text, pushName, config, io, response, pre
         try {
             await sock.sendMessage(chatId, { text: body });
         } catch (err) {
-            throw Object.assign(err, { sentParts: i });
+            throw Object.assign(err, { sentParts });
         }
+        sentParts++;
         await chatHistory.addMessage(config.id, chatId, 'assistant', paragraph);
+    }
+    for (const item of media) {
+        await sock.sendPresenceUpdate(item.kind === 'voice' ? 'recording' : 'composing', chatId).catch(() => {});
+        await sleep(config.typingDelay === false ? 0 : 1500);
+        const legend = caption && config.signature ? `*${config.signature}*\n${caption}` : caption;
+        try {
+            await sock.sendMessage(chatId, files.payload(item, legend));
+        } catch (err) {
+            throw Object.assign(err, { sentParts });
+        }
+        sentParts++;
+        await chatHistory.addMessage(config.id, chatId, 'assistant', files.describe(item, item.kind === 'voice' ? visible : caption));
     }
     await sock.sendPresenceUpdate('paused', chatId).catch(() => {});
 
@@ -415,7 +435,7 @@ async function deliver({ sock, chatId, text, pushName, config, io, response, pre
     }
 
     await db.run('UPDATE leads SET needs_human_since = NULL WHERE session_id = ? AND chat_id = ? AND COALESCE(bot_paused, 0) = 0', [config.id, chatId]);
-    return { parts: paragraphs.length, handedOver };
+    return { parts: sentParts, handedOver };
 }
 
 async function reply({ sock, chatId, text, pushName, config, io }) {

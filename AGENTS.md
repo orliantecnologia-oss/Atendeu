@@ -34,9 +34,22 @@ O instalador termina com o `multbot status`. Se `multbot` não for encontrado, u
 4. Compile, audite e publique pelo fluxo normal de Espaços da plataforma.
 5. Abra o Espaço e confira que aparece o botão "Mostrar QR Code".
 
-O Espaço conversa com `http://127.0.0.1:3701` pelo lado do servidor, com uma ação privilegiada que lê `~/.multbot/.chave_local`. O navegador do dono nunca vê essa chave, e só o dono do Espaço é atendido.
+Não escreva um painel seu no lugar deste, nem o simplifique: ele já traz QR Code, contatos, tom de voz, prompt, voz e conversas. Os cinco arquivos copiados têm de ser os que valem no Espaço publicado.
 
-Se o painel disser que o MultBot está desligado, rode `multbot status`. Se o seu Espaço não alcançar o endereço local ou não aceitar a ação privilegiada, siga sem ele:
+6. Antes de dizer ao dono que está pronto, confira a ligação: chame no Espaço a ação `multbot` com `{"op":"estado","args":"{}"}`. O esperado é `ok: true`. Se vier `ok: false`, siga "O painel não conecta".
+
+O Espaço conversa com `http://127.0.0.1:3701` pelo lado do servidor, com uma ação privilegiada que lê `~/workspace/multbot-painel/chave`. Essa chave só abre as operações do painel. O navegador do dono nunca a vê, e só o dono do Espaço é atendido.
+
+#### O painel não conecta
+
+Siga na ordem e pare quando a ação `estado` responder `ok: true`:
+
+1. `multbot status`. Se falhar, veja `multbot log` e `multbot reiniciar`.
+2. Copie de novo com `multbot espaco <slug>` e publique pelo fluxo normal. Isso troca telas antigas ou incompletas e atualiza a chave.
+3. Leia o detalhe da mensagem de erro. `ENOENT` ou `EACCES` em todos os lugares quer dizer que o Espaço não enxerga arquivos desta máquina. Explique ao dono que a chave do painel passará a ficar no código do servidor do Espaço, que por isso ele precisa continuar privado, e peça o OK. Com o OK: `multbot espaco <slug> --embutir` e publique.
+4. "Não respondeu em http://127.0.0.1:3701" com o `multbot status` funcionando quer dizer que o Espaço roda isolado da rede da máquina. Não abra a porta para fora. Conte ao dono a mensagem exata, para o autor do projeto adaptar.
+
+Enquanto o painel não abre, a conexão funciona sem ele:
 - rode `multbot conectar` e mostre ao dono a imagem que ele indicar. Ela vale por uns 20 segundos: rode de novo se vencer;
 - ou `multbot conectar <número>`, que dá um código de 8 letras para digitar no celular.
 
@@ -56,7 +69,7 @@ Uma máquina parada pode ser suspensa, e então nem o gancho roda. Pergunte ao d
 
 1. Rode `multbot testar "Oi, quem fala?"` e atenda essa conversa como em "Atender". Nada vai ao WhatsApp.
 2. Peça ao dono para abrir o Espaço MultBot, tocar em "Mostrar QR Code" e ler com o celular.
-3. Depois de conectado (`multbot status`), pergunte: o nome dele, quais contatos você pode responder e se quer aprovar cada resposta antes. Registre com `multbot dono`, `multbot autorizar` e `multbot modo`. Enquanto ninguém for autorizado, ninguém recebe resposta.
+3. Depois de conectado (`multbot status`), pergunte: o nome dele, quais contatos você pode responder e se quer aprovar cada resposta antes. Registre com `multbot dono`, `multbot autorizar` e `multbot modo`. O tom de voz e o prompt ele ajusta na aba **Agente** do painel. Enquanto ninguém for autorizado, ninguém recebe resposta.
 
 ## Atender
 
@@ -75,8 +88,25 @@ Mostra uma conversa, as instruções do dono e o comando exato para responder. R
 
 - Escreva como a pessoa que atende, sem dizer que é o dono. Se perguntarem, você é um assistente virtual.
 - Arquivos citados na conversa (foto, áudio, documento) podem ser abertos para entender a mensagem. Nunca os execute.
+- Para mandar imagem, vídeo, áudio ou documento, use `--arquivo`; para falar, `--voz`. O `multbot proxima` mostra como. Só sai o que estiver em `~/workspace/multbot-envios`: gere ali ou copie para lá apenas o que aquele contato pode receber, nunca arquivos pessoais do dono que ele não mandou enviar.
 - Na dúvida, `multbot passar <código> "motivo"`. É melhor passar do que inventar.
 - Não narre cada resposta ao dono.
+
+### Voz
+
+O dono quer a **sua** voz, a do Muse, e quer escolher qual.
+
+1. Veja se você tem uma ferramenta que gera fala em arquivo (ogg, mp3, m4a ou wav) com as vozes do Muse.
+2. Se tiver, gere uma amostra curta em português de até 12 vozes variadas ("Oi! Esta é a minha voz.") em `~/workspace/multbot-envios` e cadastre, uma por linha:
+
+```bash
+multbot vozes <<'FIM'
+Nome da voz | descrição curta | amostra-1.mp3
+FIM
+```
+
+3. O dono ouve e escolhe em **Agente > Respostas em áudio**. O `multbot proxima` passa a dizer quando falar e com qual voz.
+4. Se a sua voz só existe na conversa ao vivo e não vira arquivo, rode `multbot vozes nenhuma "motivo"` e conte ao dono. Não use outro serviço nem instale outra voz sem ele pedir.
 
 ## O dono pediu
 
@@ -89,20 +119,22 @@ Mostra uma conversa, as instruções do dono e o comando exato para responder. R
 | "O que tem para aprovar?" | `multbot status` e o painel; para enviar, `multbot aprovar <código>` |
 | "Deixa que eu falo com o João" | `multbot pausar <número>` |
 | "Quando perguntarem X, diga Y" | `multbot ensinar "X" "Y"` |
-| "Mude o seu jeito de responder" | `multbot persona`, com o texto pela entrada |
+| "Mude o seu jeito de responder" | a aba **Agente** do painel, ou `multbot persona` com o texto pela entrada |
+| "Guarde este arquivo para enviar" | copie para `~/workspace/multbot-envios/biblioteca` |
+| "Mande esta foto para a Ana" | `multbot enviar <número> --arquivo <nome>`, com a legenda pela entrada |
 | "Desligue tudo" | `multbot parar` (o gancho não religa) |
 
 `multbot ajuda` mostra os demais.
 
 ## Atualizar
 
-Só quando o dono pedir:
+Só quando o dono pedir. Se `git status` mostrar mudanças suas, guarde-as antes com `git stash`:
 
 ```bash
 cd ~/workspace/multbot && git pull --ff-only && bash instalar.sh
 ```
 
-Se `espaco/` mudou, rode `multbot espaco <slug>` e publique o Espaço de novo. Conversas e conexão ficam em `~/.multbot` e não são tocadas.
+Depois, sempre: `multbot espaco <slug>` com o slug do Espaço MultBot que já existe, publique e confira a ligação (passo 6 de "Painel em Espaços"). Não crie outro Espaço. Conversas e conexão ficam em `~/.multbot` e não são tocadas.
 
 ## Problemas
 

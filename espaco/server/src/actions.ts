@@ -12,8 +12,8 @@ export const Actions = {
     async handler(ctx, { op, args }) {
       // Este painel controla um WhatsApp inteiro: quem recebeu o Espaço compartilhado não entra.
       if (ctx.viewer && !ctx.viewer.isOwner) return falha("Só o dono deste Espaço pode usar o painel.");
-      const { endereco, chave } = await ctx.executePrivileged(privileged.acessoLocal, {});
-      if (!chave) return falha("O MultBot ainda não foi instalado nesta máquina. Peça ao Muse para seguir o AGENTS.md do projeto.");
+      const { endereco, chave, problema } = await ctx.executePrivileged(privileged.acessoLocal, {});
+      if (!chave) return falha(`Este Espaço não conseguiu ler a chave do MultBot. Mande esta mensagem ao Muse: siga "O painel não conecta" no AGENTS.md do MultBot. Detalhe: ${problema}`);
       let resposta: Response;
       try {
         resposta = await fetch(`${endereco}/api/agente/painel`, {
@@ -23,8 +23,9 @@ export const Actions = {
           signal: AbortSignal.timeout(60_000),
         });
       } catch {
-        return falha("O MultBot está desligado. O gancho o religa em alguns segundos; se não voltar, peça ao Muse: multbot reiniciar.");
+        return falha(`O MultBot não respondeu em ${endereco}. Se não voltar em um minuto, mande esta mensagem ao Muse: siga "O painel não conecta" no AGENTS.md do MultBot.`);
       }
+      if (resposta.status === 401) return falha('A chave deste Espaço está velha. Mande esta mensagem ao Muse: siga "O painel não conecta" no AGENTS.md do MultBot.');
       const texto = await resposta.text();
       if (resposta.ok) return { ok: true, estado: texto, erro: null };
       try {

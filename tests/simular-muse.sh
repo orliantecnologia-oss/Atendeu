@@ -44,6 +44,15 @@ mkdir -p "$HOME/workspace/ts-spaces/multbot-ab12"
 echo '{"slug":"multbot-ab12"}' > "$HOME/workspace/ts-spaces/multbot-ab12/space.json"
 multbot espaco multbot-ab12
 test -f "$HOME/workspace/ts-spaces/multbot-ab12/server/src/actions.ts"
+test -s "$HOME/workspace/multbot-painel/chave"
+
+# Voz convertida pelo programa que vem na instalação, sem ffmpeg na máquina.
+envios="$HOME/workspace/multbot-envios"
+python3 -c "import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setparams((1,2,16000,0,'NONE','')); w.writeframes(b'\\0\\1'*16000)" "$envios/fala.wav"
+multbot testar "Me responde em áudio?"
+ref="$(multbot proxima | sed -n 's/^CONVERSA \([^ ]*\).*/\1/p')"
+multbot responder "$ref" --voz "$envios/fala.wav" <<<"Claro, falo sim." | grep Enviada
+find "$HOME/.multbot/midia" -name 'envio-*.ogg' | grep -q . || { echo "voz não convertida"; exit 1; }
 
 # Os endereços do WhatsApp respondem de verdade e geram um QR Code.
 multbot conectar | grep "QR Code pronto"

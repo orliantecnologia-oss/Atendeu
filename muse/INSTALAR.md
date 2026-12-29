@@ -38,6 +38,19 @@ Só tem o celular à mão? No painel, toque em "Conecte com um código" e digite
 
 No painel, autorize os contatos. Quem não estiver na lista não recebe resposta, e a conversa não é gravada. Comece com uma ou duas pessoas e com **Eu aprovo antes** ligado, até confiar nas respostas.
 
+## 5. Configure o agente
+
+Na aba **Agente** do painel ficam o tom de voz, o prompt de atuação, o que ele nunca deve fazer, as respostas ensinadas e a voz dos áudios. Dá para testar ali mesmo, sem usar o WhatsApp.
+
+- **Áudio:** escolha quando ele responde em áudio e com qual voz. Só aparecem as vozes que o Muse conseguir gerar em arquivo na sua conta.
+- **Imagens, vídeos e documentos:** mande o arquivo na conversa com o Muse e diga "guarde na biblioteca do MultBot". Ele só envia o que estiver na pasta de envios.
+
+## Já instalou? Atualize
+
+```text
+Atualize o MultBot. Entre em ~/workspace/multbot, leia o AGENTS.md novo depois do git pull e siga a seção "Atualizar". Atualize o Espaço MultBot que já existe com os arquivos do projeto, sem criar outro e sem escrever um painel seu. Antes de me avisar, confirme que a ação "estado" do Espaço responde ok: true; se não responder, siga "O painel não conecta". Por fim, siga a seção "Voz" e me diga se você consegue gerar áudio com as suas vozes.
+```
+
 ## Bom saber
 
 - **Use um número secundário.** O WhatsApp proíbe automação não autorizada em contas comuns e pode bloquear o número.

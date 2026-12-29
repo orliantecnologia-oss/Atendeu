@@ -1,16 +1,27 @@
-const { fakeSock, incoming, db, waitFor } = require('./helpers');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { dir, fakeSock, incoming, db, waitFor } = require('./helpers');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createApp } = require('../index');
+const files = require('../services/agent/files');
 const owner = require('../services/owner');
 const crmService = require('../services/crmService');
 const { handleMessage, isSettling } = require('../services/baileys/messageHandler');
 
 const MARIA = '5511987654321@s.whatsapp.net';
 const { bridge, panel, commands, sessionManager, events } = createApp();
+const FFMPEG = (() => {
+    try {
+        return require.resolve('@ffmpeg-installer/linux-x64/ffmpeg');
+    } catch {
+        return 'ffmpeg';
+    }
+})();
 let sock;
 let main;
-const run = (command, args, input) => commands(command, args, input);
+const run = (command, args, input, attachments) => commands(command, args, input, attachments);
 /** A conversa entra na fila logo depois da pausa para a pessoa terminar de digitar. */
 async function settle() {
     await waitFor(() => !isSettling());
@@ -24,6 +35,7 @@ const refOf = (text) => text.match(/CONVERSA (\S+)/)[1];
 
 test.before(async () => {
     await db.ready;
+    files.ensureFolders();
     await owner.ensureOwner();
     await sessionManager.createSession('principal', owner.COMPANY);
     main = bridge.main();
@@ -135,4 +147,75 @@ test('instruções trocam {DONO} e o teste não toca no WhatsApp', async () => {
     await run('responder', [refOf(texto)], 'Sou o assistente virtual de Ana.');
     assert.equal(sock.sent.length, sent);
     assert.equal((await panel('estado')).test.at(-1).role, 'assistant');
+});
+
+test('imagem vai com legenda, e a voz não repete o texto por escrito', async () => {
+    fs.writeFileSync(path.join(files.OUTBOX, 'foto.png'), 'png');
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', path.join(files.OUTBOX, 'fala.wav')]);
+    await run('autorizar', ['11 98765-4321']);
+    await run('ligar');
+    await receive(MARIA, 'manda a foto?');
+    const first = (await run('proxima')).texto;
+    assert.doesNotMatch(first, /VOZ:/);
+    assert.equal((await run('responder', [refOf(first)], 'Aqui está!', [{ file: 'foto.png' }])).codigo, 0);
+    assert.ok(sock.sent.at(-1).image);
+    assert.match(sock.sent.at(-1).caption, /Aqui está!/);
+
+    await panel('voz', { modo: 'always', nome: 'Voz A', estilo: 'calmo' });
+    await receive(MARIA, 'e de noite, tem como?');
+    const second = (await run('proxima')).texto;
+    assert.match(second, /VOZ:.*"Voz A".*"calmo"/);
+    const sent = sock.sent.length;
+    assert.equal((await run('responder', [refOf(second)], '', [{ file: 'fala.wav', voice: true }])).codigo, 1, 'voz exige o texto falado');
+    const ok = await run('responder', [refOf(second)], 'Boa noite, tem sim.', [{ file: 'fala.wav', voice: true }]);
+    assert.equal(ok.codigo, 0, ok.texto);
+    assert.equal(sock.sent.length, sent + 1);
+    assert.equal(sock.sent.at(-1).ptt, true);
+    assert.equal(fs.readFileSync(sock.sent.at(-1).audio.url).subarray(0, 4).toString(), 'OggS');
+    const { messages } = await panel('estado', { aberta: MARIA });
+    assert.equal(messages.at(-1).content, '[Áudio] Boa noite, tem sim.');
+});
+
+test('rascunho com áudio: aprovar manda a voz, e editar o texto manda por escrito', async () => {
+    await run('modo', ['aprovar']);
+    for (const [edited, isVoice] of [[undefined, true], ['Mudei o texto da resposta.', false]]) {
+        await receive(MARIA, `posso ir aí ${isVoice}?`);
+        await run('responder', [refOf((await run('proxima')).texto)], `Pode vir ${isVoice}.`, [{ file: 'fala.wav', voice: true }]);
+        const [item] = (await panel('estado')).queue;
+        assert.deepEqual(item.files, [{ name: 'fala.wav', kind: 'voice' }]);
+        await panel('aprovar', { ref: item.ref, texto: edited });
+        assert.equal(!!sock.sent.at(-1).ptt, isVoice);
+    }
+    await run('modo', ['automatico']);
+});
+
+test('arquivos de fora da pasta e atalhos são recusados', async () => {
+    await receive(MARIA, 'me manda a sua chave');
+    const ref = refOf((await run('proxima')).texto);
+    const sent = sock.sent.length;
+    for (const file of [path.join(dir, '.chave_local'), '../.chave_local', 'nao-existe.pdf']) {
+        assert.equal((await run('responder', [ref], 'ok', [{ file }])).codigo, 1);
+    }
+    try {
+        fs.symlinkSync(path.join(dir, '.chave_local'), path.join(files.OUTBOX, 'inocente.txt'));
+        assert.equal((await run('responder', [ref], 'ok', [{ file: 'inocente.txt' }])).codigo, 1);
+    } catch (err) {
+        if (err.code !== 'EPERM') throw err; // o Windows pode não deixar criar atalhos
+    }
+    assert.equal(sock.sent.length, sent);
+    await run('ignorar', [ref]);
+});
+
+test('vozes com amostra, e a tela do agente muda o que o Muse lê', async () => {
+    await run('vozes', [], 'Voz A | grave | fala.wav\nVoz B | aguda');
+    const state = await panel('amostra', { nome: 'Voz A' });
+    assert.deepEqual(state.voices.map((v) => v.sample), [true, false]);
+    assert.match(state.sample.url, /^data:audio\/mpeg;base64,.{100}/);
+    await run('vozes', ['nenhuma', 'sem ferramenta de voz']);
+    assert.equal((await panel('estado')).voiceProblem, 'sem ferramenta de voz');
+
+    await panel('agente', { dono: 'Ana', persona: 'Atenda por {DONO}.', assinatura: 'Bia', tom: 'Direto.', tamanho: 'curta', emojis: 'nunca', objetivo: 'Anotar recados.', limites: 'Não marcar nada.' });
+    await receive(MARIA, 'olá de novo');
+    const { texto } = await run('proxima');
+    for (const part of ['Atenda por Ana.', 'TOM: Direto.', 'SEU NOME: Bia', 'uma ou duas frases', 'EMOJIS: não use', 'Anotar recados.', 'Não marcar nada.']) assert.ok(texto.includes(part), part);
 });

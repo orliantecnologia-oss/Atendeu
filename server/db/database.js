@@ -448,6 +448,7 @@ class Database {
         await this.ensureColumn('messages', 'source', 'TEXT');
         await this.ensureColumn('messages', 'wa_id', 'TEXT');
         await this.ensureColumn('messages', 'media', 'TEXT');
+        await this.ensureColumn('agent_queue', 'files', 'TEXT');
         await this.ensureColumn('followup_sequences', 'trigger_value', 'TEXT');
         await this.ensureColumn('followup_steps', 'delay_min', 'INTEGER');
         await this.ensureColumn('followup_steps', 'delay_max', 'INTEGER');

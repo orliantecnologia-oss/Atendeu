@@ -9,7 +9,8 @@ Object.assign(process.env, {
     LOG_LEVEL: 'silent',
     NODE_ENV: 'production',
     TZ: 'America/Sao_Paulo',
-    ALLOW_PRIVATE_URLS: ''
+    ALLOW_PRIVATE_URLS: '',
+    MULTBOT_ENVIOS: path.join(dir, 'envios')
 });
 console.log = () => {};
 

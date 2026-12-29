@@ -33,7 +33,7 @@ async function open(sessionId, chatId) {
     await db.run(
         `INSERT INTO agent_queue (session_id, chat_id, message_id, since) VALUES (?, ?, ?, ?)
          ON CONFLICT (session_id, chat_id) DO UPDATE SET
-            message_id = excluded.message_id, since = excluded.since, wakes = 0, rejected = 0, draft = NULL
+            message_id = excluded.message_id, since = excluded.since, wakes = 0, rejected = 0, draft = NULL, files = NULL
          WHERE message_id < excluded.message_id`,
         [sessionId, chatId, lastId(waiting), waiting[0].timestamp]
     );
@@ -43,7 +43,7 @@ async function open(sessionId, chatId) {
 async function close(sessionId, chatId, upTo) {
     upTo ??= (await db.get("SELECT MAX(id) AS id FROM messages WHERE session_id = ? AND chat_id = ? AND role = 'user'", [sessionId, chatId])).id || 0;
     await db.run(
-        `UPDATE agent_queue SET handled_id = MAX(handled_id, ?), claimed_at = NULL, woken_at = NULL, wakes = 0, rejected = 0, draft = NULL
+        `UPDATE agent_queue SET handled_id = MAX(handled_id, ?), claimed_at = NULL, woken_at = NULL, wakes = 0, rejected = 0, draft = NULL, files = NULL
          WHERE session_id = ? AND chat_id = ?`,
         [upTo, sessionId, chatId]
     );
@@ -68,12 +68,13 @@ async function claim(id, now = Date.now()) {
 }
 
 const release = (id) => db.run('UPDATE agent_queue SET claimed_at = NULL WHERE id = ?', [id]);
-const saveDraft = (id, text) => db.run('UPDATE agent_queue SET draft = ?, claimed_at = NULL WHERE id = ?', [text, id]);
+const saveDraft = (id, text, files = []) =>
+    db.run('UPDATE agent_queue SET draft = ?, files = ?, claimed_at = NULL WHERE id = ?', [text, files.length ? JSON.stringify(files) : null, id]);
 const reject = (id) => db.run('UPDATE agent_queue SET rejected = rejected + 1 WHERE id = ?', [id]);
 
 /** Conversas que ainda valem um aviso. Os intervalos crescem para um agente parado não gastar tokens à toa. */
 const dueForWake = (turns, now = Date.now()) =>
-    turns.filter((t) => !t.draft && !isClaimed(t, now) && t.wakes < WAKE_AFTER.length && (!t.woken_at || now - t.woken_at >= WAKE_AFTER[t.wakes]));
+    turns.filter((t) => t.draft === null && !isClaimed(t, now) && t.wakes < WAKE_AFTER.length && (!t.woken_at || now - t.woken_at >= WAKE_AFTER[t.wakes]));
 
 /** Todos os avisos já foram dados e o último também venceu. */
 const exhausted = (turn, now = Date.now()) => turn.wakes >= WAKE_AFTER.length && now - (turn.woken_at || 0) >= WAKE_AFTER.at(-1);

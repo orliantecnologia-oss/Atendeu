@@ -1,6 +1,6 @@
 {
     "name": "multbot-pessoal-server",
-    "version": "4.0.0",
+    "version": "4.1.0",
     "description": "Servidor do MultBot pessoal, operado pelo Muse",
     "main": "index.js",
     "scripts": {
@@ -43,5 +43,8 @@
     },
     "overrides": {
         "zod": "$zod"
+    },
+    "optionalDependencies": {
+        "@ffmpeg-installer/linux-x64": "4.1.0"
     }
 }

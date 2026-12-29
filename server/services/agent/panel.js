@@ -6,9 +6,11 @@ const db = require('../../db/database');
 const crmService = require('../crmService');
 const chatService = require('../chatService');
 const learningService = require('../learningService');
+const files = require('./files');
 const { SIMULATED } = require('../baileys/messageHandler');
 const { parsePhone, parsePhones, samePhone, formatChat } = require('../../utils/phone');
 
+const clip = (text, max) => String(text || '').trim().slice(0, max);
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 function phoneOrFail(raw) {
@@ -58,6 +60,26 @@ function createPanel(bridge) {
         ativo: ({ valor }) => save({ active: !!valor }),
         dono: ({ nome }) => save({ ownerName: String(nome || '').replace(/\s+/g, ' ').trim().slice(0, 80) }),
         persona: ({ texto }) => save({ systemPrompt: String(texto || '').trim().slice(0, 12000) }),
+        /** Tudo o que define o jeito de atender, salvo de uma vez. */
+        agente: ({ dono, persona, assinatura, tom, tamanho, emojis, objetivo, limites }) =>
+            save({
+                ownerName: String(dono || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+                systemPrompt: clip(persona, 12000),
+                signature: clip(assinatura, 60).replace(/[*\n]/g, ''),
+                tone: clip(tom, 600),
+                length: ['curta', 'media', 'completa'].includes(tamanho) ? tamanho : '',
+                emojis: ['nunca', 'poucos', 'livre'].includes(emojis) ? emojis : '',
+                objective: clip(objetivo, 3000),
+                restrictions: clip(limites, 3000)
+            }),
+        voz: ({ modo, nome, estilo }) =>
+            save({ voice: { mode: ['match', 'always'].includes(modo) ? modo : 'never', name: clip(nome, 80), style: clip(estilo, 300) } }),
+        amostra({ nome }) {
+            const voice = (bridge.main().config.voices || []).find((v) => v.name === nome);
+            if (!voice?.sample) throw fail(404, 'Esta voz não tem amostra.');
+            return { sample: { name: voice.name, url: files.sampleUrl(voice.sample) } };
+        },
+        esquecer: ({ id }) => learningService.dismiss(bridge.main().config.id, String(id)),
         ensinar: ({ pergunta, resposta }) => learningService.answer(bridge.main().config.id, null, { question: pergunta, answer: resposta }),
 
         aprovar: ({ ref, texto }) => bridge.approve(String(ref), texto),
@@ -103,13 +125,14 @@ function createPanel(bridge) {
 
     return async function run(operation, args = {}) {
         if (!Object.hasOwn(operations, operation)) throw fail(404, 'Operação desconhecida.');
-        await operations[operation](args || {});
+        const result = await operations[operation](args || {});
         const state = await bridge.overview();
         const { config } = bridge.main();
         const messages = args?.aberta
             ? (await chatService.getChatMessages(config.id, String(args.aberta), 60)).map(({ id, role, content, timestamp }) => ({ id, role, content, timestamp }))
             : [];
-        return { ...state, persona: config.systemPrompt || '', conversations: await conversations(config.id), messages };
+        const taught = (await learningService.list(config.id)).filter((g) => g.status === 'answered').map(({ id, question, answer }) => ({ id, question, answer }));
+        return { ...state, taught, sample: result?.sample || null, persona: config.systemPrompt || '', conversations: await conversations(config.id), messages };
     };
 }
 

@@ -20,12 +20,12 @@ function systemEnvironment() {
     return merged;
 }
 
-const { DATA_DIR, PORT, LOCAL_KEY } = require('./config');
+const { DATA_DIR, PORT, LOCAL_KEY, SPACE_KEY } = require('./config');
 
 const LOG = path.join(DATA_DIR, 'multbot.log');
 const STOPPED = path.join(DATA_DIR, 'parado'); // o dono mandou parar: o gancho não religa
 const STARTS = path.join(DATA_DIR, 'partidas.json');
-const NEEDS_INPUT = ['responder', 'enviar', 'persona'];
+const NEEDS_INPUT = ['responder', 'enviar', 'persona', 'vozes'];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function request(body, timeout = 120000) {
@@ -99,19 +99,55 @@ async function ensureRunning({ supervised = false } = {}) {
     throw new Error('O MultBot não iniciou. Veja: multbot log');
 }
 
-async function readInput() {
+/** optional: com arquivos, o texto é dispensável, e nem todo terminal fecha a entrada. Não espero para sempre. */
+async function readInput({ optional = false } = {}) {
     if (process.stdin.isTTY) return '';
-    let text = '';
     process.stdin.setEncoding('utf8');
-    for await (const chunk of process.stdin) text += chunk;
-    return text;
+    return new Promise((resolve, reject) => {
+        let text = '';
+        const finish = () => {
+            clearTimeout(timer);
+            process.stdin.pause();
+            process.stdin.unref?.();
+            resolve(text);
+        };
+        const timer = optional ? setTimeout(() => !text && finish(), 3000) : null;
+        process.stdin.on('data', (chunk) => (text += chunk));
+        process.stdin.on('end', finish);
+        process.stdin.on('error', reject);
+    });
+}
+
+/** Separa --voz e --arquivo do resto. O caminho vale a partir de onde o comando foi dado ou da pasta de envios. */
+function splitFiles(args) {
+    const rest = [];
+    const files = [];
+    for (let i = 0; i < args.length; i++) {
+        const m = args[i].match(/^--(voz|arquivo)(?:=(.+))?$/);
+        if (!m) {
+            rest.push(args[i]);
+            continue;
+        }
+        const file = m[2] || args[++i];
+        if (!file) throw new Error(`Faltou o arquivo depois de ${args[i - 1]}.`);
+        files.push({ voice: m[1] === 'voz', file: fs.existsSync(file) ? path.resolve(file) : file });
+    }
+    return { rest, files };
+}
+
+function writeSpaceKey() {
+    const file = path.join(process.env.MULTBOT_PAINEL || path.join(os.homedir(), 'workspace', 'multbot-painel'), 'chave');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, SPACE_KEY);
+    fs.chmodSync(file, 0o644);
+    return file;
 }
 
 /**
  * Põe os arquivos do painel dentro de um Espaço em branco criado pelo Muse. O resto do Espaço (dependências, identificação,
  * banco) continua sendo o que a plataforma gerou: assim uma versão nova dela não quebra o painel.
  */
-function installSpace(slug) {
+function installSpace(slug, embed = false) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(slug || '')) throw new Error('Informe o código (slug) do Espaço que você criou: multbot espaco <slug>');
     const target = path.join(process.env.MULTBOT_ESPACOS || path.join(os.homedir(), 'workspace', 'ts-spaces'), slug);
     if (!fs.existsSync(path.join(target, 'space.json'))) {
@@ -123,11 +159,20 @@ function installSpace(slug) {
         fs.mkdirSync(path.dirname(path.join(target, file)), { recursive: true });
         fs.copyFileSync(path.join(source, file), path.join(target, file));
     }
+    // O Espaço pode rodar isolado, sem ver pastas ocultas: a chave dele, que só abre o painel, fica à vista em workspace.
+    const keyFile = writeSpaceKey();
+    const privileged = path.join(target, 'server/src/privileged.ts');
+    const code = fs.readFileSync(privileged, 'utf8');
+    const filled = code
+        .replace('const ARQUIVO_DA_CHAVE = ""', () => `const ARQUIVO_DA_CHAVE = ${JSON.stringify(keyFile)}`)
+        .replace('const CHAVE_EMBUTIDA = ""', () => `const CHAVE_EMBUTIDA = ${JSON.stringify(embed ? SPACE_KEY : '')}`);
+    fs.writeFileSync(privileged, filled);
     const missing = ['client/src/main.tsx', 'client/index.html', 'package.json'].filter((f) => !fs.existsSync(path.join(target, f)));
     return [
         `Painel copiado para ${target}:`,
         ...files.map((f) => `  ${f}`),
         ...(missing.length ? [`ATENÇÃO: faltam no Espaço, e o modelo da plataforma costuma trazê-los: ${missing.join(', ')}`] : []),
+        ...(embed ? ['A chave foi junto no código do servidor: mantenha este Espaço privado e não o duplique para outras pessoas.'] : []),
         'Agora compile e publique pelo fluxo normal de Espaços (planejar, compilar, auditar, enviar), sem mudar esses arquivos.'
     ].join('\n');
 }
@@ -138,7 +183,7 @@ async function main([name = 'ajuda', ...args]) {
         const lines = fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').trimEnd().split('\n').slice(-60) : ['(vazio)'];
         return { codigo: 0, texto: lines.join('\n') };
     }
-    if (command === 'espaco' || command === 'espaço') return { codigo: 0, texto: installSpace(args[0]) };
+    if (command === 'espaco' || command === 'espaço') return { codigo: 0, texto: installSpace(args.find((a) => !a.startsWith('--')), args.includes('--embutir')) };
 
     if (command === 'parar' || command === 'reiniciar') {
         if (command === 'parar') fs.writeFileSync(STOPPED, '');
@@ -162,7 +207,10 @@ async function main([name = 'ajuda', ...args]) {
             await sleep(2000);
         }
     }
-    return request({ comando: command, args, entrada: NEEDS_INPUT.includes(command) ? await readInput() : '' });
+    if (!NEEDS_INPUT.includes(command) || (command === 'vozes' && args.length)) return request({ comando: command, args });
+    const { rest, files } = splitFiles(args);
+    // Converter e enviar um vídeo pode demorar.
+    return request({ comando: command, args: rest, arquivos: files, entrada: await readInput({ optional: files.length > 0 || command === 'vozes' }) }, 600000);
 }
 
 if (require.main === module) {

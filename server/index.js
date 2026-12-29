@@ -250,6 +250,7 @@ async function start() {
     await db.ready;
     webhookDispatcher.init(db);
     await owner.ensureOwner();
+    require('./services/agent/files').ensureFolders();
     const { server, io, sessionManager, events, bridge, state } = createApp();
     // A porta vem antes do WhatsApp: se já houver outro MultBot aqui, este para sem disputar a conexão com ele.
     await new Promise((resolve, reject) => {

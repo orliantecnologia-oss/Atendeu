@@ -5,7 +5,7 @@ const jwt = require('jsonwebtoken');
 const { randomUUID } = require('crypto');
 const { io: connect } = require('socket.io-client');
 const { createApp } = require('../index');
-const { JWT_SECRET, LOCAL_KEY } = require('../config');
+const { JWT_SECRET, LOCAL_KEY, SPACE_KEY } = require('../config');
 const { signToken } = require('../middleware/tenant');
 const owner = require('../services/owner');
 
@@ -179,6 +179,9 @@ test('rotas do Muse exigem a chave local; o painel também aceita o login', asyn
     assert.equal((await call('ana', 'POST', '/api/agente', { comando: 'status' })).status, 401);
     assert.equal((await call(null, 'POST', '/api/agente/painel', { op: 'estado' })).status, 401);
     assert.equal((await call('ana', 'POST', '/api/agente/painel', { op: 'estado' })).status, 200);
+    const space = { 'x-multbot-chave': SPACE_KEY };
+    assert.equal((await call(null, 'POST', '/api/agente/painel', { op: 'estado' }, space)).status, 200);
+    assert.equal((await call(null, 'POST', '/api/agente', { comando: 'status' }, space)).status, 401, 'a chave do Espaço só abre o painel');
     const local = { 'x-multbot-chave': LOCAL_KEY };
     const status = await call(null, 'POST', '/api/agente', { comando: 'status' }, local);
     assert.equal(status.body.codigo, 0);
