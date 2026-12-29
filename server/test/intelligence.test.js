@@ -332,6 +332,24 @@ test('custo: soma o que a OpenRouter cobra, avisa em 80% e para no limite', asyn
     assert.ok(lead.needs_human_since);
 });
 
+test('resposta vazia da IA ganha outra tentativa e, se repetir, vira erro visível', async () => {
+    const sent = [];
+    const answer = (...contents) => {
+        openRouter.getClient = () => ({ chat: { completions: { create: async (params) => {
+            sent.push(params.reasoning?.effort);
+            return { choices: [{ message: { content: contents.shift() } }] };
+        } } } });
+        return realComplete('chave', { messages: [] });
+    };
+    try {
+        assert.equal(await answer('', 'Olá!'), 'Olá!');
+        assert.deepEqual(sent, [undefined, 'none'], 'a segunda vai sem raciocínio');
+        await assert.rejects(answer(null, ' '), /resposta vazia/);
+    } finally {
+        openRouter.getClient = realGetClient;
+    }
+});
+
 test('automação: condição, intervalo por contato, sem laço e histórico do resultado', async () => {
     const id = 'auto';
     const sock = fakeSock();

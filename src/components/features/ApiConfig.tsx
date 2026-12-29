@@ -44,7 +44,8 @@ export const ApiConfig: React.FC = () => {
                 // Auto validate on load if key exists
                 if ((session as any).apiKey) validateKey((session as any).apiKey);
             }
-        }, [session]);
+            // Só ao trocar de bot: a lista recarrega a cada 10 s e apagaria o que está sendo digitado.
+        }, [session.id]);
 
         const validateKey = async (key: string) => {
             if (!key) {
@@ -357,13 +358,9 @@ export const ApiConfig: React.FC = () => {
                                             </label>
                                             <div className="flex gap-2">
                                                 <input
+                                                    key={session.id}
                                                     type="url"
-                                                    value={(session as any).webhookUrl || ''}
-                                                    onChange={(e) => {
-                                                        // Local update logic would be needed for immediate feedback, 
-                                                        // but here we rely on onBlur or manual save button. 
-                                                        // For simplicity in this tool call, let's update on blur.
-                                                    }}
+                                                    defaultValue={(session as any).webhookUrl || ''}
                                                     onBlur={(e) => {
                                                         emit('updateConfig', {
                                                             sessionId: session.id,

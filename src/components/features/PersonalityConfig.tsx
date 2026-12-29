@@ -24,6 +24,7 @@ interface Session {
     signature?: string;
     greeting?: string;
     active?: boolean;
+    testNumbers?: string;
     crmActive?: boolean;
     catalogEnabled?: boolean;
     schedulingEnabled?: boolean;
@@ -45,6 +46,8 @@ export const PersonalityConfig: React.FC = () => {
     const [signature, setSignature] = useState('');
     const [greeting, setGreeting] = useState('');
     const [active, setActive] = useState(true);
+    const [testNumbers, setTestNumbers] = useState('');
+    const testing = !!testNumbers.trim();
     const [crmActive, setCrmActive] = useState(false);
     const [catalogEnabled, setCatalogEnabled] = useState(false);
     const [schedulingEnabled, setSchedulingEnabled] = useState(false);
@@ -104,6 +107,7 @@ export const PersonalityConfig: React.FC = () => {
             setSignature(activeSession.signature || '');
             setGreeting(activeSession.greeting || '');
             setActive(activeSession.active ?? true);
+            setTestNumbers(activeSession.testNumbers || '');
             setCrmActive(activeSession.crmActive ?? false);
             setCatalogEnabled(activeSession.catalogEnabled ?? false);
             setSchedulingEnabled(activeSession.schedulingEnabled ?? false);
@@ -126,13 +130,12 @@ export const PersonalityConfig: React.FC = () => {
             signature,
             greeting,
             active,
+            testNumbers: testNumbers.trim(),
             crmActive,
             catalogEnabled,
             schedulingEnabled,
             adminPhone,
-            adminAlertActive,
-            provider: 'openrouter',
-            model: 'deepseek/deepseek-r1'
+            adminAlertActive
         };
 
         emit('updateConfig', {
@@ -177,9 +180,7 @@ export const PersonalityConfig: React.FC = () => {
             catalogEnabled,
             schedulingEnabled,
             adminPhone, // Maintain Admin Settings
-            adminAlertActive,
-            provider: 'openrouter',
-            model: 'deepseek/deepseek-r1'
+            adminAlertActive
         };
 
         emit('updateConfig', {
@@ -274,9 +275,9 @@ export const PersonalityConfig: React.FC = () => {
                     <div className="flex items-center gap-4 border-r border-gray-200 dark:border-gray-700 pr-6 mr-2">
                         <div className="flex items-center gap-2">
                             <span
-                                className={`text-xs font-bold px-2 py-1 rounded border ${active ? 'bg-green-100 text-green-700 border-green-200' : 'bg-gray-100 text-gray-500 border-gray-200'}`}
+                                className={`text-xs font-bold px-2 py-1 rounded border ${!active ? 'bg-gray-100 text-gray-500 border-gray-200' : testing ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-green-100 text-green-700 border-green-200'}`}
                             >
-                                {active ? 'ONLINE' : 'OFFLINE'}
+                                {!active ? 'OFFLINE' : testing ? 'EM TESTE' : 'ONLINE'}
                             </span>
                             <label className="relative inline-flex items-center cursor-pointer">
                                 <input
@@ -383,6 +384,27 @@ export const PersonalityConfig: React.FC = () => {
                     </div>
                 ) : (
                     <div className="flex-1 flex flex-col bg-white dark:bg-[#1e293b] rounded-3xl shadow-xl border border-gray-100 dark:border-gray-800 overflow-hidden">
+                        {/* Sempre à vista, para ninguém esquecer o bot em teste */}
+                        <label
+                            className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3 text-sm border-b ${testing
+                                ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950 dark:border-amber-900 dark:text-amber-100'
+                                : 'border-gray-200 text-gray-600 dark:border-gray-800 dark:text-gray-300'
+                                }`}
+                        >
+                            <span className="font-bold">Responder só a estes números (para testar)</span>
+                            <input
+                                value={testNumbers}
+                                onChange={(e) => setTestNumbers(e.target.value)}
+                                placeholder="Ex.: 11 98765-4321, 21 91234-5678"
+                                className="flex-1 min-w-[220px] px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                            />
+                            <span className="text-xs">
+                                {testing
+                                    ? 'Os outros contatos ficam sem resposta, e nada deles é gravado. Apague para atender todos.'
+                                    : 'Vazio: responde a todos que escreverem.'}
+                            </span>
+                        </label>
+
                         {/* Tabs */}
                         <div className="flex items-center gap-1 p-2 bg-gray-50 dark:bg-[#0f172a] border-b border-gray-200 dark:border-gray-800">
                             {TABS.map((tab) => (

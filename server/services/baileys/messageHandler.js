@@ -69,11 +69,27 @@ async function transcribeAudio(sock, msg, config) {
     return transcription.transcribe(buffer, config.audioApiKey || config.apiKey, aiUsage.track(config, 'audio'));
 }
 
+/**
+ * O robô cuida desta conversa? Fora disso, nada é respondido nem gravado: pode ser assunto particular.
+ * Com testNumbers preenchido, para todos os outros contatos é como se ele estivesse desligado.
+ */
+function attends(config, chatId) {
+    if (!config.active) return false;
+    const list = String(config.testNumbers || '').trim();
+    if (chatId.endsWith('@g.us')) return !list && !!config.allowGroups;
+    if (!list) return true;
+    // Os 8 últimos dígitos bastam: o WhatsApp guarda alguns números sem o nono dígito.
+    const ending = (value) => value.replace(/\D/g, '').slice(-8);
+    const contact = ending(chatId.split('@')[0]);
+    return list.split(/[^\d\s()+.-]+/).some((number) => ending(number).length === 8 && ending(number) === contact);
+}
+
 /** Resposta digitada por uma pessoa no celular: registra na conversa e pausa o robô. */
 async function handleManualReply(sock, msg, config, io) {
     const text = extractText(msg.message);
     if (!text) return;
     const chatId = resolveChatId(msg.key);
+    if (!attends(config, chatId) && !(await crmService.getLead(config.id, chatId))) return;
     clearBuffer(config.id, chatId);
     await chatHistory.addMessage(config.id, chatId, 'assistant', text);
     await crmService.setBotPaused(config.id, chatId, true);
@@ -88,7 +104,7 @@ function clearBuffer(sessionId, chatId) {
 
 async function handleMessage(sock, msg, config, io, getConfig = () => config) {
     const chatId = resolveChatId(msg.key);
-    if (!config.active || (chatId.endsWith('@g.us') && !config.allowGroups)) return;
+    if (!attends(config, chatId)) return;
 
     let text = extractText(msg.message);
     const isAudio = !!unwrap(msg.message).audioMessage;

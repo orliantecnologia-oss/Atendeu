@@ -117,6 +117,42 @@ test('configuração não troca o dono nem aceita webhook interno', async () => 
     assert.equal((await call('ana', 'POST', '/api/sessions/sessao_ana/config', { webhookUrl: 'http://169.254.169.254/' })).status, 400);
 });
 
+test('personalidade pode ser limpa e o modelo aposentado não fica gravado', async () => {
+    const save = (changes) => call('ana', 'POST', '/api/sessions/sessao_ana/config', changes);
+    const config = () => ctx.sessionManager.getSession('sessao_ana').config;
+    await save({ systemPrompt: 'Vendedor', objective: 'Vender', model: 'deepseek/deepseek-r1' });
+    assert.deepEqual([config().systemPrompt, config().model], ['Vendedor', undefined]);
+    await save({ systemPrompt: '', name: 'Loja' });
+    assert.deepEqual([config().systemPrompt, config().objective], ['', 'Vender'], 'só apaga o campo enviado vazio');
+
+    // Bots gravados por versões antigas voltam ao modelo padrão ao abrir.
+    const old = new (require('../services/sessionManager'))({ emit() {} });
+    old.addSession = async (loaded) => old.sessions.set(loaded.id, { config: loaded });
+    await db.run("UPDATE sessions SET config = json_set(config, '$.model', 'deepseek/deepseek-r1') WHERE id = 'sessao_ana'");
+    await old.initialize();
+    clearInterval(old.healingTimer);
+    assert.equal(old.sessions.get('sessao_ana').config.model, undefined);
+});
+
+test('conexão parada volta a pedido, e a de um bot já pareado volta sozinha', async () => {
+    const conn = new (require('../services/baileys/connection'))({ emit() {} }, {}, 'x', () => null);
+    let starts = 0;
+    conn.start = async () => starts++;
+    const manager = new (require('../services/sessionManager'))({ emit() {} });
+    manager.sessions.set('x', { config: { active: false }, connection: conn });
+    manager.heal();
+    assert.equal(starts, 0, 'nunca pareado e desligado: não gera código sem ninguém olhando');
+    conn.reconnectAttempts = 10;
+    await conn.wake();
+    assert.deepEqual([starts, conn.reconnectAttempts], [1, 0]);
+    conn.paired = true;
+    manager.heal();
+    assert.equal(starts, 2, 'IA desligada, mas o WhatsApp continua em uso');
+    conn.qrCode = 'data:';
+    await conn.wake();
+    assert.equal(starts, 2, 'não derruba o que já está em andamento');
+});
+
 test('respostas rápidas são privadas por empresa', async () => {
     const [category] = (await call('ana', 'GET', '/api/quick-replies/categories')).body;
     const reply = (await call('ana', 'POST', '/api/quick-replies', { category_id: category.id, title: 'T', content: 'C' })).body;

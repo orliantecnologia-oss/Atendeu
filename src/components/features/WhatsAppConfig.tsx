@@ -145,7 +145,8 @@ export const WhatsAppConfig: React.FC = () => {
 
     const handleSaveConfig = () => {
         if (!selectedSessionId || !currentConfig) return;
-        emit('updateConfig', { sessionId: selectedSessionId, config: currentConfig });
+        // Só o nome: o resto pode ter mudado em outra tela enquanto esta estava aberta.
+        emit('updateConfig', { sessionId: selectedSessionId, config: { name: currentConfig.name } });
         showToast('Nome atualizado!', 'success');
     };
 
@@ -428,6 +429,12 @@ export const WhatsAppConfig: React.FC = () => {
                                         <div className="text-center text-gray-400 relative z-10">
                                             <Icon name="sync" className="text-4xl animate-spin mb-3 text-primary/50" />
                                             <p className="text-sm">Gerando código...</p>
+                                            <button
+                                                onClick={() => emit('refreshSession', { sessionId: selectedSession.id })}
+                                                className="mt-3 text-xs font-bold text-primary hover:underline"
+                                            >
+                                                Demorando? Gerar de novo
+                                            </button>
                                         </div>
                                     )}
                                 </div>

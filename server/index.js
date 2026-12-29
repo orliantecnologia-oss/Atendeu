@@ -182,7 +182,8 @@ function setupSocket(io, sessionManager) {
         socket.on('updateConfig', secured(({ sessionId, config: changes }) => sessionManager.updateSessionConfig(sessionId, changes || {})));
         socket.on(
             'refreshSession',
-            secured(({ sessionId }, { connection }) => {
+            secured(async ({ sessionId }, { connection }) => {
+                await connection.wake();
                 socket.emit('status', { sessionId, connected: connection.isConnected, qr: connection.qrCode });
             })
         );

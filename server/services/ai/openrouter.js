@@ -34,9 +34,15 @@ class OpenRouterService {
         // A OpenRouter tenta os modelos seguintes se o principal sair do ar ou for aposentado.
         if (AI_FALLBACK_MODELS.length) params.models = [params.model, ...AI_FALLBACK_MODELS.filter((m) => m !== params.model)];
         if (json) params.response_format = { type: 'json_object' };
-        const completion = await this.getClient(apiKey).chat.completions.create(params);
-        if (track) await aiUsage.record(track, completion.usage).catch((err) => console.error('[Custo da IA]', err.message));
-        return completion.choices?.[0]?.message?.content || '';
+        // Modelo "acordando" ou que gastou o limite raciocinando devolve sucesso sem texto: a segunda tentativa vai sem raciocínio.
+        for (const attempt of [params, { ...params, reasoning: { effort: 'none' } }]) {
+            const completion = await this.getClient(apiKey).chat.completions.create(attempt);
+            if (track) await aiUsage.record(track, completion.usage).catch((err) => console.error('[Custo da IA]', err.message));
+            const content = completion.choices?.[0]?.message?.content;
+            if (content?.trim()) return content;
+        }
+        // Em silêncio, o cliente ficaria sem resposta e ninguém saberia.
+        throw Object.assign(new Error('A IA devolveu uma resposta vazia.'), { status: 502 });
     }
 
     /** messages: [{ fromMe, body }] */

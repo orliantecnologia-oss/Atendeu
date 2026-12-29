@@ -128,6 +128,33 @@ test('resposta humana pausa o robô e entra no histórico', async () => {
     assert.equal((await db.all('SELECT * FROM messages WHERE session_id = ? AND content = ?', ['humano', 'Aqui é o João'])).length, 1);
 });
 
+test('desligado, em grupo ou fora da lista de teste: não responde nem grava nada', async () => {
+    const sock = fakeSock();
+    const friend = newChat();
+    const group = '120363000000000000@g.us';
+    const testing = { ...base, id: 'teste', allowGroups: true, testNumbers: '(21) 98765-4321 e +55 11 91234-5678' };
+    const open = { ...testing, testNumbers: '' };
+    for (const [chat, config] of [
+        [friend, { ...open, active: false }],
+        [friend, testing],
+        [friend, { ...testing, testNumbers: 'meu celular' }], // sem número válido, não pode liberar para todos
+        [group, testing],
+        [group, { ...open, allowGroups: false }]
+    ]) {
+        await handleManualReply(sock, incoming(chat, 'assunto particular', { fromMe: true }), config, io);
+        await handleMessage(sock, incoming(chat, 'assunto particular'), config, io);
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(sock.sent.length, 0);
+    assert.deepEqual(await db.all("SELECT * FROM messages WHERE session_id = 'teste'"), []);
+
+    // Com ou sem o nono dígito, é o mesmo celular.
+    await talk(sock, '552187654321@s.whatsapp.net', 'oi', testing);
+    await talk(sock, '5511912345678@s.whatsapp.net', 'oi', testing);
+    await talk(sock, group, 'oi', open);
+    assert.equal(sock.sent.length, 3);
+});
+
 test('falha da IA avisa o lojista sem expor detalhes ao cliente', async () => {
     const sock = fakeSock();
     answer = Object.assign(new Error('402 Insufficient credits'), { status: 402 });

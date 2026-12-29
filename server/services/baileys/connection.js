@@ -39,6 +39,7 @@ class BaileysConnection {
         this.reconnectTimer = null;
         this.starting = false;
         this.stopped = false;
+        this.paired = false; // já leu o QR Code e as credenciais continuam salvas
     }
 
     /** Há uma conexão em andamento ou uma tentativa já agendada? */
@@ -58,6 +59,13 @@ class BaileysConnection {
         }, delay);
     }
 
+    /** Religa uma conexão parada, sem apagar o pareamento. */
+    async wake() {
+        if (this.isBusy) return;
+        this.reconnectAttempts = 0;
+        await this.start();
+    }
+
     async start() {
         if (this.starting) return;
         this.starting = true;
@@ -68,6 +76,7 @@ class BaileysConnection {
             this.closeSocket();
             const baileys = await import('@whiskeysockets/baileys'); // v7 é somente ESM
             const { state, saveCreds } = await baileys.useMultiFileAuthState(this.authFolder);
+            this.paired = !!state.creds.me;
             const version = await getVersion(baileys);
             if (this.stopped) return;
 
@@ -115,6 +124,7 @@ class BaileysConnection {
         if (connection === 'open') {
             this.log('Conectado.');
             this.isConnected = true;
+            this.paired = true;
             this.reconnectAttempts = 0;
             this.qrCode = null;
             this.io.emit('status', { sessionId: this.sessionId, connected: true, qr: null, user: this.sock.user });
@@ -190,6 +200,7 @@ class BaileysConnection {
     }
 
     clearAuth() {
+        this.paired = false;
         fs.rmSync(this.authFolder, { recursive: true, force: true });
     }
 

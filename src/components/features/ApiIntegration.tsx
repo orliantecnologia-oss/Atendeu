@@ -19,7 +19,8 @@ export const ApiIntegration: React.FC = () => {
                 setWebhookEnabled(!!session.webhookEnabled);
                 setApiExternalKey(session.apiExternalKey || '');
             }
-        }, [session]);
+            // Só ao trocar de bot: a lista recarrega a cada 10 s e apagaria o que está sendo digitado.
+        }, [session.id]);
 
         const handleSaveWebhook = () => {
             setSaving(true);

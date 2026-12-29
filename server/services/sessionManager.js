@@ -16,6 +16,8 @@ const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const HEALING_INTERVAL_MS = 60000;
 // Definidos pelo servidor; a tela devolve a configuração inteira e não pode sobrescrevê-los.
 const SERVER_FIELDS = ['id', 'status', 'companyId', 'company_id'];
+// A tela gravava estes modelos em todo bot, sem ninguém escolher. Saíram da OpenRouter: vale o AI_MODEL.
+const RETIRED_MODELS = new Set(['deepseek/deepseek-r1', 'deepseek/deepseek-r1-0528:free']);
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -33,6 +35,7 @@ class SessionManager {
             try {
                 const companyId = row.company_id || fallbackCompany;
                 const config = { ...JSON.parse(row.config), id: row.id };
+                if (RETIRED_MODELS.has(config.model)) delete config.model;
                 await this.addSession(config, companyId);
             } catch (err) {
                 console.error(`[SessionManager] Sessão ${row.id} não carregada:`, err.message);
@@ -57,10 +60,10 @@ class SessionManager {
 
     heal() {
         for (const [id, { config, connection }] of this.sessions) {
-            if (config.active && !connection.isBusy && !connection.stopped) {
+            // Com a IA desligada, o WhatsApp ainda serve às conversas manuais, campanhas e lembretes.
+            if ((config.active || connection.paired) && !connection.isBusy && !connection.stopped) {
                 console.log(`[SessionManager] Recuperando a sessão ${id}.`);
-                connection.reconnectAttempts = 0;
-                connection.start().catch((err) => console.error(`[SessionManager] ${id}:`, err.message));
+                connection.wake().catch((err) => console.error(`[SessionManager] ${id}:`, err.message));
             }
         }
     }
@@ -180,15 +183,12 @@ class SessionManager {
         if (!session) throw httpError(404, 'Sessão não encontrada.');
         const next = normalizeSettings(changes);
         for (const field of SERVER_FIELDS) delete next[field];
+        if (RETIRED_MODELS.has(next.model)) delete next.model;
 
         if (next.webhookUrl && next.webhookUrl !== session.config.webhookUrl) {
             next.webhookUrl = await assertSafeUrl(next.webhookUrl).catch((err) => {
                 throw httpError(400, `Webhook: ${err.message}`);
             });
-        }
-        // Telas que ainda não carregaram enviam textos vazios; isso não pode apagar a personalidade do bot.
-        for (const field of ['systemPrompt', 'objective', 'restrictions', 'greeting', 'signature', 'tone']) {
-            if (next[field] === '' && session.config[field]) delete next[field];
         }
 
         const activated = next.active && !session.config.active;
