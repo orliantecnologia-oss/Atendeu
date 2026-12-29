@@ -2,6 +2,7 @@ const catalogService = require('../catalogService');
 const orderService = require('../orderService');
 const notificationService = require('../notificationService');
 const openRouter = require('../ai/openrouter');
+const aiUsage = require('../aiUsage');
 
 const normalize = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
@@ -65,7 +66,7 @@ Mensagem do cliente: ${JSON.stringify(userMessage)}
 Se o cliente está pedindo produtos da lista, responda {"items":[{"product_id":"ID","quantity":1}]}.
 Se for pergunta, cumprimento ou produto fora da lista, responda {"items":[]}.`,
         config.apiKey,
-        { model: config.model, maxTokens: 400 }
+        { model: config.model, maxTokens: 400, track: aiUsage.track(config, 'order') }
     );
 
     const items = (Array.isArray(parsed.items) ? parsed.items : [])

@@ -6,6 +6,8 @@ const { parseResponse } = require('./ai/commands');
 const openRouter = require('./ai/openrouter');
 const knowledgeBase = require('./knowledgeBase');
 const catalogService = require('./catalogService');
+const aiUsage = require('./aiUsage');
+const { normalizeSettings } = require('../utils/schedule');
 const db = require('../db/database');
 const { assertSafeUrl } = require('../utils/netGuard');
 const { MASTER_ADMIN_EMAIL } = require('../config');
@@ -176,7 +178,7 @@ class SessionManager {
     async updateSessionConfig(sessionId, changes) {
         const session = this.sessions.get(sessionId);
         if (!session) throw httpError(404, 'Sessão não encontrada.');
-        const next = { ...changes };
+        const next = normalizeSettings(changes);
         for (const field of SERVER_FIELDS) delete next[field];
 
         if (next.webhookUrl && next.webhookUrl !== session.config.webhookUrl) {
@@ -207,7 +209,7 @@ class SessionManager {
             products: config.catalogEnabled ? await catalogService.getAvailableProducts(sessionId) : []
         });
         const messages = [...history.slice(-20).map((m) => ({ fromMe: m.role === 'assistant', body: m.content })), { fromMe: false, body: message }];
-        const { text, commands } = parseResponse(await openRouter.generateResponse(messages, prompt, config.apiKey, { model: config.model }));
+        const { text, commands } = parseResponse(await openRouter.generateResponse(messages, prompt, config.apiKey, { model: config.model, track: aiUsage.track(config, 'test') }));
         return { response: text, commands };
     }
 

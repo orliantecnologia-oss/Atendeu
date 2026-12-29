@@ -82,6 +82,34 @@ test('uma empresa não acessa nada da outra', async () => {
     assert.equal((await call('ana', 'GET', `/api/sessao_ana/catalog/products/${product.id}`)).body.price, 10);
 });
 
+test('radar, automações, aprendizado e privacidade são privados e validados', async () => {
+    const root = '/api/sessions/sessao_ana';
+    const crm = require('../services/crmService');
+    const chat = '5521988887777@s.whatsapp.net';
+    await crm.trackInteraction('sessao_ana', chat, 'Cliente');
+    const rule = { name: 'r', trigger_type: 'new_lead', actions: [{ type: 'notify', value: 'oi' }] };
+    const created = await call('ana', 'POST', `${root}/automations`, rule);
+    assert.equal(created.status, 201);
+    const gap = await call('ana', 'POST', `${root}/gaps`, { question: 'Abre domingo?', answer: 'Não.' });
+    assert.equal(gap.status, 201);
+
+    for (const [method, path] of [['GET', '/radar'], ['GET', '/protection'], ['PUT', '/protection'], ['GET', '/evolution'], ['GET', '/automations'], ['DELETE', `/contacts/${chat}`], ['GET', `/contacts/${chat}/export`]]) {
+        assert.equal((await call('beto', method, root + path)).status, 404, `${method} ${path}`);
+    }
+    assert.equal((await call('beto', 'POST', '/api/sessions', { id: 'sessao_beto_ia' })).status, 201);
+    const other = '/api/sessions/sessao_beto_ia';
+    assert.equal((await call('beto', 'DELETE', `${other}/automations/${created.body.id}`)).status, 404);
+    assert.equal((await call('beto', 'PUT', `${other}/gaps/${gap.body.id}`, { answer: 'x' })).status, 404);
+
+    assert.equal((await call('ana', 'PUT', `${root}/protection`, { pacing: { start: '20:00', end: '08:00' } })).status, 400);
+    assert.equal((await call('ana', 'PUT', `${root}/protection`, { aiBudgetUsd: 5, active: true })).status, 200);
+    assert.equal((await call('ana', 'GET', `${root}/protection`)).body.aiBudgetUsd, 5);
+    assert.equal(ctx.sessionManager.getSession('sessao_ana').config.active, false, 'só os campos desta tela mudam');
+    assert.equal((await call('ana', 'POST', `${root}/contacts/${chat}/notes`, { content: 'VIP' })).status, 201);
+    assert.equal((await call('ana', 'GET', `${root}/contacts/${chat}/export`)).body.anotacoes.length, 1);
+    assert.equal((await call('ana', 'GET', `${root}/evolution`)).body.gaps.length, 1);
+});
+
 test('configuração não troca o dono nem aceita webhook interno', async () => {
     await call('ana', 'POST', '/api/sessions/sessao_ana/config', { id: 'sessao_beto', name: 'Loja', companyId: 'x' });
     const [session] = (await call('ana', 'GET', '/api/sessions')).body;

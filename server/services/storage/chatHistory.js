@@ -15,6 +15,13 @@ class ChatHistoryService {
         return row.total;
     }
 
+    /** Campanha: a IA precisa saber o que foi enviado, mas isso não conta como resposta ao cliente. */
+    async addCampaignMessage(sessionId, chatId, content) {
+        await db.run("INSERT INTO messages (session_id, chat_id, role, content, timestamp, source) VALUES (?, ?, 'assistant', ?, ?, 'campaign')", [
+            sessionId, chatId, content, Date.now()
+        ]);
+    }
+
     async addMessage(sessionId, chatId, role, content) {
         const now = Date.now();
         await db.run('INSERT INTO messages (session_id, chat_id, role, content, timestamp) VALUES (?, ?, ?, ?, ?)', [

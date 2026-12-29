@@ -1,5 +1,6 @@
 const db = require('../db/database');
 const crypto = require('crypto');
+const { publish } = require('./events');
 
 const genId = () => crypto.randomUUID();
 
@@ -91,7 +92,9 @@ class OrderService {
             [delivery_address || null, payment_method || null, delivery_fee, notes || null, now, orderId]
         );
         await this.recalculate(orderId);
-        return this.getOrder(orderId);
+        const order = await this.getOrder(orderId);
+        if (order) publish('order_confirmed', order.session_id, order.chat_id, { orderId, total: order.total });
+        return order;
     }
 
     async updateStatus(orderId, status) {

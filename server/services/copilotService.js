@@ -2,6 +2,8 @@ const chatHistory = require('./storage/chatHistory');
 const knowledgeBase = require('./knowledgeBase');
 const crmService = require('./crmService');
 const openRouter = require('./ai/openrouter');
+const notesService = require('./notesService');
+const aiUsage = require('./aiUsage');
 
 /**
  * Copiloto do atendente: resume a conversa e propõe a próxima resposta.
@@ -15,12 +17,14 @@ async function assist(config, chatId) {
     const lead = await crmService.getLead(config.id, chatId);
     const knowledge = knowledgeBase.getRelevantContext(config.id, lastQuestions);
 
+    const notes = await notesService.forPrompt(config.id, chatId);
+
     const result = await openRouter.generateJson(
         `Você ajuda um atendente humano no WhatsApp. Empresa: ${config.objective || config.name}
 Tom desejado: ${config.tone || 'cordial e direto'}
 ${config.restrictions ? `Restrições: ${config.restrictions}\n` : ''}Cliente: ${lead?.name || 'desconhecido'}
 
-BASE DE CONHECIMENTO:
+${notes ? `MEMÓRIA DO CLIENTE:\n${notes}\n\n` : ''}BASE DE CONHECIMENTO:
 ${knowledge || '(sem trechos relevantes)'}
 
 CONVERSA:
@@ -31,7 +35,7 @@ Responda em JSON:
  "suggestion":"próxima mensagem para o cliente, pronta para enviar, sem inventar preços ou prazos",
  "next_step":"ação recomendada ao atendente em até 8 palavras"}`,
         config.apiKey,
-        { model: config.model, maxTokens: 600, temperature: 0.4 }
+        { model: config.model, maxTokens: 600, temperature: 0.4, track: aiUsage.track(config, 'copilot') }
     );
     return {
         summary: String(result.summary || ''),

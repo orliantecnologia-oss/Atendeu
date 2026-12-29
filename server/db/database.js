@@ -22,6 +22,7 @@ if (!fs.existsSync(dbDir)) {
 
 class Database {
     constructor() {
+        this.path = DB_PATH;
         // Quem usa o banco na inicialização deve aguardar db.ready.
         this.ready = new Promise((resolve, reject) => {
             this.db = new sqlite3.Database(DB_PATH, (err) => (err ? reject(err) : resolve()));
@@ -323,6 +324,81 @@ class Database {
                 amount TEXT,
                 created_at INTEGER
             )`,
+            `CREATE TABLE IF NOT EXISTS contact_notes (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                author TEXT DEFAULT 'human',
+                content TEXT NOT NULL,
+                created_at INTEGER
+            )`,
+            `CREATE INDEX IF NOT EXISTS idx_contact_notes ON contact_notes(session_id, chat_id)`,
+            `CREATE TABLE IF NOT EXISTS ai_gaps (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                chat_id TEXT,
+                question TEXT NOT NULL,
+                answer TEXT,
+                status TEXT DEFAULT 'open',
+                hits INTEGER DEFAULT 1,
+                created_at INTEGER,
+                updated_at INTEGER
+            )`,
+            `CREATE INDEX IF NOT EXISTS idx_ai_gaps ON ai_gaps(session_id, status)`,
+            `CREATE TABLE IF NOT EXISTS ai_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                chat_id TEXT,
+                type TEXT NOT NULL,
+                created_at INTEGER
+            )`,
+            `CREATE INDEX IF NOT EXISTS idx_ai_events ON ai_events(session_id, created_at)`,
+            `CREATE TABLE IF NOT EXISTS ai_usage (
+                session_id TEXT NOT NULL,
+                day TEXT NOT NULL,
+                purpose TEXT NOT NULL,
+                calls INTEGER DEFAULT 0,
+                tokens_in INTEGER DEFAULT 0,
+                tokens_out INTEGER DEFAULT 0,
+                cost REAL DEFAULT 0,
+                unpriced INTEGER DEFAULT 0,
+                PRIMARY KEY (session_id, day, purpose)
+            )`,
+            `CREATE TABLE IF NOT EXISTS proactive_sends (
+                session_id TEXT NOT NULL,
+                day TEXT NOT NULL,
+                count INTEGER DEFAULT 0,
+                PRIMARY KEY (session_id, day)
+            )`,
+            `CREATE TABLE IF NOT EXISTS suppressed_contacts (
+                session_id TEXT NOT NULL,
+                contact_hash TEXT NOT NULL,
+                created_at INTEGER,
+                PRIMARY KEY (session_id, contact_hash)
+            )`,
+            `CREATE TABLE IF NOT EXISTS automations (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                trigger_type TEXT NOT NULL,
+                trigger_value TEXT DEFAULT '',
+                conditions TEXT DEFAULT '[]',
+                actions TEXT DEFAULT '[]',
+                cooldown_hours INTEGER DEFAULT 0,
+                is_active INTEGER DEFAULT 0,
+                created_at INTEGER
+            )`,
+            `CREATE INDEX IF NOT EXISTS idx_automations ON automations(session_id, trigger_type)`,
+            `CREATE TABLE IF NOT EXISTS automation_runs (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                automation_id TEXT NOT NULL,
+                chat_id TEXT,
+                status TEXT,
+                results TEXT,
+                created_at INTEGER
+            )`,
+            `CREATE INDEX IF NOT EXISTS idx_automation_runs ON automation_runs(automation_id, chat_id, created_at)`,
             `CREATE TABLE IF NOT EXISTS broadcast_scripts (
                 id TEXT PRIMARY KEY,
                 company_id TEXT,
@@ -394,6 +470,12 @@ class Database {
         await this.ensureColumn('leads', 'last_message_from', 'TEXT');
         await this.ensureColumn('leads', 'sentiment', "TEXT DEFAULT 'neutral'");
         await this.ensureColumn('leads', 'opted_out', 'INTEGER DEFAULT 0');
+        await this.ensureColumn('leads', 'needs_human_since', 'INTEGER');
+        await this.ensureColumn('leads', 'bot_resumed_at', 'INTEGER');
+        await this.ensureColumn('leads', 'away_sent_at', 'INTEGER');
+        await this.ensureColumn('leads', 'waiting_alert_at', 'INTEGER');
+        await this.ensureColumn('leads', 'radar_dismissed_at', 'INTEGER');
+        await this.ensureColumn('messages', 'source', 'TEXT');
         await this.ensureColumn('followup_sequences', 'trigger_value', 'TEXT');
         await this.ensureColumn('followup_steps', 'delay_min', 'INTEGER');
         await this.ensureColumn('followup_steps', 'delay_max', 'INTEGER');
@@ -420,7 +502,8 @@ class Database {
             'idx_followup_jobs_due ON followup_jobs(status, next_run_at)',
             'idx_notifications_session ON notifications(session_id, is_read)',
             'idx_broadcast_session ON broadcast_campaigns(session_id, created_at)',
-            'idx_order_items_order ON catalog_order_items(order_id)'
+            'idx_order_items_order ON catalog_order_items(order_id)',
+            'idx_tasks_session_chat ON tasks(session_id, chat_id)'
         ];
         for (const index of indexes) await this.run(`CREATE INDEX IF NOT EXISTS ${index}`);
     }

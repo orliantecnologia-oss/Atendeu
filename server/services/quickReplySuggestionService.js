@@ -2,6 +2,7 @@ const db = require('../db/database');
 const quickReplyService = require('./quickReplyService');
 
 const openRouter = require('./ai/openrouter');
+const aiUsage = require('./aiUsage');
 
 class QuickReplySuggestionService {
     constructor() {
@@ -77,7 +78,7 @@ RESPOSTA (apenas números):`;
                 [{ fromMe: false, body: prompt }],
                 'Responda somente com números separados por vírgula.',
                 config.apiKey,
-                { model: config.model, temperature: 0.2, maxTokens: 50 }
+                { model: config.model, temperature: 0.2, maxTokens: 50, track: aiUsage.track(config, 'copilot') }
             );
 
             // Parse AI response

@@ -36,6 +36,7 @@ interface Campaign {
     messageConfig: any;
     options: any;
     scheduledAt?: string;
+    waiting?: { until: number; reason: string } | null;
 }
 
 export type SequenceStep = {
@@ -357,6 +358,11 @@ const ScheduledCampaignsModal = ({
                                                 <Icon name="sync" size={12} className="animate-spin" />
                                                 Rodando ({camp.progress || 0}%)
                                             </div>
+                                        )}
+                                        {camp.waiting && (
+                                            <span className="text-xs text-gray-600 dark:text-gray-300">
+                                                Em espera ({camp.waiting.reason}). Continua {new Date(camp.waiting.until).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+                                            </span>
                                         )}
                                         {camp.status === 'paused' && (
                                             <div className="text-xs text-gray-600 bg-gray-100 dark:bg-gray-800 px-2.5 py-1 rounded-md font-bold inline-flex items-center gap-1">
@@ -1608,7 +1614,9 @@ const BulkSenderContent = ({ session }: { session: Session }) => {
                                     </div>
                                     <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-1">
                                         {activeCampaign?.status === 'running'
-                                            ? 'Enviando Campanha...'
+                                            ? activeCampaign.waiting
+                                                ? `Em espera até ${new Date(activeCampaign.waiting.until).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`
+                                                : 'Enviando Campanha...'
                                             : activeCampaign?.status === 'completed'
                                                 ? 'Envio Concluído!'
                                                 : 'Campanha Pausada'}

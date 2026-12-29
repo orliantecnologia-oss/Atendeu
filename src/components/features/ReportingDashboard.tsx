@@ -21,6 +21,7 @@ interface ReportMetrics {
     topChannels: Array<{ name: string; value: number }>;
     dailyActivity: Array<{ date: string; leads: number; messages: number; orders: number }>;
     funnelBreakdown: Array<{ name: string; value: number }>;
+    previous: Record<'totalLeads' | 'totalMessages' | 'totalOrders' | 'revenue', number> | null;
 }
 
 type DateRange = '7d' | '30d' | '90d' | 'custom';
@@ -97,7 +98,8 @@ export const ReportingDashboard: React.FC = () => {
                     activeChats: data.activeChats || 0,
                     topChannels: data.topChannels || [],
                     dailyActivity: data.dailyActivity || [],
-                    funnelBreakdown: data.funnelBreakdown || []
+                    funnelBreakdown: data.funnelBreakdown || [],
+                    previous: data.previous || null
                 });
             }
         } catch (error) {
@@ -122,13 +124,18 @@ export const ReportingDashboard: React.FC = () => {
 
     const kpiCards = useMemo(() => {
         if (!metrics) return [];
+        // Sem movimento no período anterior não há com o que comparar.
+        const change = (key: 'totalLeads' | 'totalMessages' | 'totalOrders' | 'revenue') => {
+            const before = metrics.previous?.[key];
+            return before ? Math.round(((metrics[key] - before) / before) * 100) : null;
+        };
         return [
-            { title: 'Total de Leads', value: metrics.totalLeads.toString(), icon: 'groups', change: '+12%', positive: true, gradFrom: 'from-blue-500', gradTo: 'to-indigo-600' },
-            { title: 'Taxa Conversão', value: `${metrics.conversionRate}%`, icon: 'trending_up', change: '+2.1%', positive: true, gradFrom: 'from-emerald-400', gradTo: 'to-green-600' },
-            { title: 'Mensagens', value: metrics.totalMessages.toLocaleString('pt-BR'), icon: 'chat_bubble', change: '+8%', positive: true, gradFrom: 'from-cyan-500', gradTo: 'to-teal-600' },
-            { title: 'Tempo Resposta', value: `${metrics.avgResponseTime}min`, icon: 'timer', change: '-0.5min', positive: true, gradFrom: 'from-amber-400', gradTo: 'to-orange-500' },
-            { title: 'Pedidos', value: metrics.totalOrders.toString(), icon: 'shopping_bag', change: '+15%', positive: true, gradFrom: 'from-orange-500', gradTo: 'to-red-500' },
-            { title: 'Receita', value: `R$ ${metrics.revenue.toFixed(0)}`, icon: 'payments', change: '+22%', positive: true, gradFrom: 'from-violet-500', gradTo: 'to-purple-600' }
+            { title: 'Total de Leads', value: metrics.totalLeads.toString(), icon: 'groups', change: change('totalLeads'), gradFrom: 'from-blue-500', gradTo: 'to-indigo-600' },
+            { title: 'Taxa Conversão', value: `${metrics.conversionRate}%`, icon: 'trending_up', change: null, gradFrom: 'from-emerald-400', gradTo: 'to-green-600' },
+            { title: 'Mensagens', value: metrics.totalMessages.toLocaleString('pt-BR'), icon: 'chat_bubble', change: change('totalMessages'), gradFrom: 'from-cyan-500', gradTo: 'to-teal-600' },
+            { title: 'Tempo Resposta', value: `${metrics.avgResponseTime}min`, icon: 'timer', change: null, gradFrom: 'from-amber-400', gradTo: 'to-orange-500' },
+            { title: 'Pedidos', value: metrics.totalOrders.toString(), icon: 'shopping_bag', change: change('totalOrders'), gradFrom: 'from-orange-500', gradTo: 'to-red-500' },
+            { title: 'Receita', value: `R$ ${metrics.revenue.toFixed(0)}`, icon: 'payments', change: change('revenue'), gradFrom: 'from-violet-500', gradTo: 'to-purple-600' }
         ];
     }, [metrics]);
 
@@ -219,9 +226,15 @@ export const ReportingDashboard: React.FC = () => {
                             <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${kpi.gradFrom} ${kpi.gradTo} flex items-center justify-center text-white shadow-sm`}>
                                 <Icon name={kpi.icon} size={18} />
                             </div>
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${kpi.positive ? 'bg-green-50 text-green-600 dark:bg-green-900/30 dark:text-green-400' : 'bg-red-50 text-red-500'}`}>
-                                {kpi.change}
-                            </span>
+                            {kpi.change !== null && (
+                                <span
+                                    title="Em relação ao período anterior"
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${kpi.change >= 0 ? 'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-400' : 'bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300'}`}
+                                >
+                                    {kpi.change > 0 && '+'}
+                                    {kpi.change}%
+                                </span>
+                            )}
                         </div>
                         <p className="text-2xl font-black text-gray-800 dark:text-white">{kpi.value}</p>
                         <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mt-1">{kpi.title}</p>

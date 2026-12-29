@@ -30,11 +30,14 @@ const ALL_TABS = [
     { id: 'dashboard', icon: 'dashboard', label: 'Dashboard', category: 'main' },
     { id: 'whatsapp-bot', icon: 'smartphone', label: 'Conexões', category: 'main' },
     { id: 'live-chat', icon: 'forum', label: 'Chat Interno', category: 'main' },
+    { id: 'radar', icon: 'radar', label: 'Radar', category: 'main' },
 
     // Atendimento & IA
     { id: 'personality', icon: 'psychology', label: 'Personalidade & IA', category: 'ai' },
     { id: 'knowledge', icon: 'folder_open', label: 'Base de Conhecimento', category: 'ai' },
     { id: 'quick-replies', icon: 'bolt', label: 'Respostas Rápidas', category: 'ai' },
+    { id: 'ai-evolution', icon: 'school', label: 'Evolução da IA', category: 'ai' },
+    { id: 'protection', icon: 'shield', label: 'Proteção & Ritmo', category: 'ai' },
 
     // Gestão Comercial
     { id: 'calendar', icon: 'calendar_month', label: 'Agenda / Consultas', category: 'business' },
@@ -44,6 +47,7 @@ const ALL_TABS = [
     { id: 'client-registration', icon: 'person_add', label: 'Cadastrar Cliente', category: 'business' },
     { id: 'follow-up', icon: 'autorenew', label: 'Follow-up', category: 'business' },
     { id: 'reactive-funnels', icon: 'center_focus_strong', label: 'Funis Reativos', category: 'business' },
+    { id: 'automations', icon: 'account_tree', label: 'Automações', category: 'business' },
 
     // Marketing
     { id: 'broadcast', icon: 'rocket_launch', label: 'Disparos em Massa', category: 'marketing' },
@@ -171,7 +175,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, isOpen
                                 <div
                                     className={`
                                         space-y-1 transition-all duration-300 ease-in-out origin-top border-l border-transparent
-                                        ${!isCollapsed && !isOpen ? 'max-h-0 opacity-0 overflow-hidden scale-y-95' : 'max-h-[500px] opacity-100 scale-y-100'}
+                                        ${!isCollapsed && !isOpen ? 'max-h-0 opacity-0 overflow-hidden scale-y-95' : 'max-h-[640px] opacity-100 scale-y-100'}
                                     `}
                                 >
                                     {categoryTabs.map((tab) => {

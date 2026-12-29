@@ -47,12 +47,12 @@ if [ ! -f "server/.env" ]; then
     echo "Criando arquivo server/.env inicial..."
     cp .env.example server/.env
 fi
-if [ -f "server/database.sqlite" ]; then
+if [ -f "database.sqlite" ]; then
     mkdir -p backups
     echo "Salvando cópia do banco em backups/..."
     pm2 stop multbot-backend >/dev/null 2>&1 || true
     # Leva junto o -wal, onde ficam as gravações mais recentes
-    tar -C server -czf "backups/banco-$(date +%Y%m%d-%H%M%S).tar.gz" $(cd server && ls database.sqlite*)
+    tar -czf "backups/banco-$(date +%Y%m%d-%H%M%S).tar.gz" database.sqlite*
 fi
 echo "Instalando dependências do backend..."
 (cd server && npm ci --omit=dev)

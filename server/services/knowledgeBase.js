@@ -7,6 +7,7 @@ const BASE_DIR = path.join(DATA_DIR, 'storage', 'knowledge');
 const CHUNK_SIZE = 700;
 const MAX_CONTEXT = 4000;
 const MAX_CHUNKS = 6;
+const TAUGHT = 'Respostas ensinadas.md';
 const STOPWORDS = new Set(
     'a o as os um uma de do da dos das em no na nos nas por para pra com sem que e ou se ao aos eu voce voces ele ela isso esse essa este esta qual quais como quando onde quanto tem ter ser sao foi meu minha seu sua me te oi ola bom boa dia tarde noite'.split(' ')
 );
@@ -81,6 +82,7 @@ class KnowledgeBaseService {
     async addDocument(sessionId, upload) {
         // O multer entrega o nome em latin1; sem isso "preços.pdf" vira "preÃ§os.pdf".
         const { name, file } = this.resolveFile(sessionId, Buffer.from(upload.originalname, 'latin1').toString('utf8'));
+        if (name === TAUGHT) throw Object.assign(new Error('Este nome é reservado. Renomeie o arquivo.'), { status: 400 });
         let text;
         if (upload.mimetype === 'application/pdf' || /\.pdf$/i.test(name)) {
             const parser = new PDFParse({ data: upload.buffer });
@@ -124,6 +126,20 @@ class KnowledgeBaseService {
         this.index.delete(sessionId);
     }
 
+    /** Reescreve o documento com as respostas que a equipe ensinou. */
+    setTaught(sessionId, entries) {
+        const file = path.join(this.getSessionDir(sessionId), TAUGHT);
+        if (entries.length) {
+            const text = entries.map((e) => `Pergunta: ${e.question}\nResposta: ${e.answer.replace(/\n{2,}/g, '\n')}`).join('\n\n');
+            fs.writeFileSync(file, text);
+            fs.writeFileSync(`${file}.txt`, text);
+        } else {
+            fs.rmSync(file, { force: true });
+            fs.rmSync(`${file}.txt`, { force: true });
+        }
+        this.index.delete(sessionId);
+    }
+
     getChunks(sessionId) {
         let chunks = this.index.get(sessionId);
         if (!chunks) {
@@ -153,3 +169,4 @@ class KnowledgeBaseService {
 }
 
 module.exports = new KnowledgeBaseService();
+module.exports.TAUGHT = TAUGHT;

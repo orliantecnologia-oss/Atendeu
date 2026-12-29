@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const db = require('../db/database');
+const pacing = require('./pacingService');
 
 class FollowupService {
     // --- SEQUENCES ---
@@ -65,6 +66,11 @@ class FollowupService {
             values.push(updates.trigger_value);
         }
 
+        if (updates.is_active !== undefined) {
+            sets.push('is_active = ?');
+            values.push(updates.is_active ? 1 : 0);
+        }
+
         if (sets.length === 0) return;
 
         values.push(sessionId, seqId);
@@ -97,7 +103,7 @@ class FollowupService {
                     if (!seq.trigger_value) continue;
                     
                     // Suporte a múltiplas palavras-chave separadas por vírgula
-                    const keywords = seq.trigger_value.split(',').map(k => k.trim().toLowerCase());
+                    const keywords = seq.trigger_value.split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
                     const matched = keywords.some(k => userMsg.includes(k));
 
                     if (matched) {
@@ -326,6 +332,15 @@ class FollowupService {
                 return;
             }
 
+            const live = await pacing.isLive(job.session_id, job.chat_id);
+            if (!live) {
+                const gate = await pacing.check(job.session_id, sessionManager.getSession(job.session_id).config);
+                if (!gate.ok) {
+                    await db.run('UPDATE followup_jobs SET next_run_at = ? WHERE id = ?', [gate.until + Math.floor(Math.random() * 300000), job.id]);
+                    return;
+                }
+            }
+
             // 1. Send Message
             console.log(
                 `[Followup] Enviando mensagem para ${job.chat_id} (Seq: ${job.sequence_id}, Step: ${job.current_step_order})`
@@ -372,6 +387,8 @@ class FollowupService {
                 if (sock) await sock.sendPresenceUpdate('paused', job.chat_id);
             }
  
+            if (!live) await pacing.record(job.session_id);
+
             // 2. Schedule Next Step
             const nextStepOrder = job.current_step_order + 1;
             const nextStep = steps.find((s) => s.step_order === nextStepOrder);

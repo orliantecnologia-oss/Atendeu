@@ -66,7 +66,15 @@ module.exports = (sessionManager) => {
         'scheduling_appointments',
         'scheduling_availability',
         'tasks',
-        'notifications'
+        'notifications',
+        'contact_notes',
+        'ai_gaps',
+        'ai_events',
+        'ai_usage',
+        'proactive_sends',
+        'suppressed_contacts',
+        'automations',
+        'automation_runs'
     ];
 
     async function deleteCompanyData(companyId) {

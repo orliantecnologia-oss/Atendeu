@@ -4,6 +4,8 @@ import { useSocket } from '../../hooks/useSocket';
 import { useToast } from '../../contexts/ToastContext';
 import { Icon } from '../ui/Icon';
 import { QuickReplySidebar } from './QuickReplySidebar';
+import { ContactPanel } from './ContactPanel';
+import { takeRequestedChat } from '../../utils/openChat';
 import type { QuickReply } from '../../types/quickReply';
 
 // Types
@@ -37,7 +39,9 @@ interface Message {
 export const LiveChat: React.FC = () => {
     // --- Session State ---
     const [sessions, setSessions] = useState<Session[]>([]);
-    const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+    const [requested] = useState(takeRequestedChat);
+    const [showContact, setShowContact] = useState(false);
+    const [selectedSessionId, setSelectedSessionId] = useState<string | null>(requested?.sessionId ?? null);
     const [loadingSessions, setLoadingSessions] = useState(true);
 
     // --- Chat State ---
@@ -148,17 +152,18 @@ export const LiveChat: React.FC = () => {
     useEffect(() => {
         if (selectedSessionId) {
             loadChats();
-            setSelectedChatId(null);
+            setSelectedChatId(requested?.sessionId === selectedSessionId ? requested.chatId : null);
         }
         const interval = setInterval(() => {
             if (selectedSessionId) loadChats();
         }, 5000);
         return () => clearInterval(interval);
-    }, [selectedSessionId]);
+    }, [selectedSessionId, requested]);
 
     // 3. Load Messages when Chat Changes
     useEffect(() => {
         setCopilot(null);
+        setShowContact(false);
         setMessages([]);
         if (!selectedSessionId || !selectedChatId) return;
         let active = true;
@@ -603,6 +608,17 @@ export const LiveChat: React.FC = () => {
                                 )}
                             </button>
                         )}
+                        {selectedChat && (
+                            <button
+                                onClick={() => setShowContact(!showContact)}
+                                aria-pressed={showContact}
+                                title="Memória e dados do contato"
+                                aria-label="Memória e dados do contato"
+                                className={`p-2 rounded-lg transition-colors ${showContact ? 'bg-primary/10 text-primary' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-200'}`}
+                            >
+                                <Icon name="contact_page" />
+                            </button>
+                        )}
                         <button
                             onClick={() => setIsQuickReplySidebarOpen(!isQuickReplySidebarOpen)}
                             className={`p-2 rounded-lg transition-colors ${isQuickReplySidebarOpen
@@ -844,6 +860,20 @@ export const LiveChat: React.FC = () => {
                     </div>
                 )}
             </div>
+
+            {showContact && selectedSessionId && selectedChat && (
+                <ContactPanel
+                    key={selectedChat.chat_id}
+                    sessionId={selectedSessionId}
+                    chatId={selectedChat.chat_id}
+                    name={selectedChat.name || selectedChat.chat_id.split('@')[0]}
+                    onClose={() => setShowContact(false)}
+                    onErased={() => {
+                        setSelectedChatId(null);
+                        loadChats();
+                    }}
+                />
+            )}
 
             {/* Quick Reply Sidebar */}
             <QuickReplySidebar

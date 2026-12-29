@@ -7,6 +7,9 @@ const crmService = require('../crmService');
 const followupService = require('../followupService');
 const schedulingService = require('../schedulingService');
 const notificationService = require('../notificationService');
+const notesService = require('../notesService');
+const learningService = require('../learningService');
+const { publish } = require('../events');
 const { parseLocal } = require('../../utils/dates');
 const { staticPixPayload } = require('../../utils/pix');
 const { CERTS_DIR } = require('../../config');
@@ -137,9 +140,19 @@ const handlers = {
     },
 
     async PAUSE_BOT(p, { chatId, pushName, config, io }) {
-        await crmService.setBotPaused(config.id, chatId, true);
+        await crmService.setBotPaused(config.id, chatId, true, { waiting: true });
+        await learningService.log(config.id, chatId, 'handoff');
+        publish('human_requested', config.id, chatId, { reason: p.reason });
         await notificationService.create(config.id, 'human_request', `Atenda ${pushName || 'o cliente'}: ${p.reason || 'a IA pediu ajuda'}`);
         io.emit('leadUpdated', { sessionId: config.id, lead: await crmService.getLead(config.id, chatId) });
+    },
+
+    async NOTE(p, { chatId, config }) {
+        if (p.text) await notesService.add(config.id, chatId, p.text, 'ai');
+    },
+
+    async UNKNOWN(p, { chatId, config }) {
+        await learningService.recordGap(config.id, chatId, p.question);
     },
 
     async AUTOPAY(p, { sock, chatId, config, say }) {

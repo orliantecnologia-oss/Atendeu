@@ -15,6 +15,10 @@ const NAV_ITEMS = [
 ];
 
 const MORE_ITEMS = [
+    { id: 'radar', icon: 'radar', label: 'Radar' },
+    { id: 'automations', icon: 'account_tree', label: 'Automações' },
+    { id: 'ai-evolution', icon: 'school', label: 'Evolução da IA' },
+    { id: 'protection', icon: 'shield', label: 'Proteção' },
     { id: 'whatsapp-bot', icon: 'smartphone', label: 'Conexões' },
     { id: 'broadcast', icon: 'rocket_launch', label: 'Disparos' },
     { id: 'orders', icon: 'receipt_long', label: 'Pedidos' },

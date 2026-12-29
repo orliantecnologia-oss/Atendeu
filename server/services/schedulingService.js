@@ -1,4 +1,5 @@
 const { randomUUID } = require('crypto');
+const { publish } = require('./events');
 const { localDate, localTime, WEEKDAYS } = require('../utils/dates');
 const db = require('../db/database');
 
@@ -64,6 +65,7 @@ const schedulingService = {
             [...Object.values(appointment), sessionId, endTime, startTime]
         );
         if (!changes) throw Object.assign(new Error('Horário Indisponível'), { code: 'CONFLICT', status: 409 });
+        publish('appointment_created', sessionId, appointment.chat_id, { appointmentId: appointment.id, service: appointment.service_name, start: startTime });
         return appointment;
     },
 

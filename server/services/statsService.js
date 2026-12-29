@@ -64,10 +64,20 @@ class StatsService {
                 `SELECT ROUND(AVG(timestamp - previous) / 60000.0, 1) as minutes FROM (
                     SELECT role, timestamp,
                         LAG(timestamp) OVER w as previous, LAG(role) OVER w as previous_role
-                    FROM messages WHERE session_id = ? AND timestamp >= ?
+                    FROM messages WHERE session_id = ? AND timestamp >= ? AND source IS NULL
                     WINDOW w AS (PARTITION BY chat_id ORDER BY timestamp, id)
                  ) WHERE role = 'assistant' AND previous_role = 'user'`,
                 [sessionId, startTimestamp]
+            );
+
+            // Mesma duração, imediatamente antes: base da variação mostrada nos relatórios.
+            const before = startTimestamp - (Date.now() - startTimestamp);
+            const previous = await db.get(
+                `SELECT (SELECT COUNT(*) FROM leads WHERE session_id = ? AND created_at >= ? AND created_at < ?) AS totalLeads,
+                    (SELECT COUNT(*) FROM messages WHERE session_id = ? AND timestamp >= ? AND timestamp < ?) AS totalMessages,
+                    (SELECT COUNT(*) FROM catalog_orders WHERE session_id = ? AND created_at >= ? AND created_at < ? AND status != 'cancelled') AS totalOrders,
+                    (SELECT COALESCE(SUM(total), 0) FROM catalog_orders WHERE session_id = ? AND created_at >= ? AND created_at < ? AND status != 'cancelled') AS revenue`,
+                Array(4).fill([sessionId, before, startTimestamp]).flat()
             );
 
             // 4. Conversões (Leads que viraram 'closed' E pedidos feitos? Vamos usar 'closed' status como conversão base)
@@ -193,7 +203,8 @@ class StatsService {
                 activeChats: sessionLeads.length,
                 topChannels,
                 dailyActivity: activityChart,
-                funnelBreakdown
+                funnelBreakdown,
+                previous
             };
 
         } catch (error) {
@@ -220,7 +231,8 @@ class StatsService {
                 activeChats: 0,
                 topChannels: [],
                 dailyActivity: [],
-                funnelBreakdown: []
+                funnelBreakdown: [],
+                previous: null
             };
         }
     }

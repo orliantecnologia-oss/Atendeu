@@ -16,7 +16,9 @@ const SCHEMAS = {
     ENROLL: ['seq_id'],
     REMINDER: ['date', 'text'],
     AUTOPAY: ['product_id'],
-    PAUSE_BOT: ['reason']
+    PAUSE_BOT: ['reason'],
+    NOTE: ['text'],
+    UNKNOWN: ['question']
 };
 
 function parseParams(name, raw) {

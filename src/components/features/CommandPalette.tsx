@@ -32,7 +32,11 @@ const TAB_LABELS: Record<string, { label: string; icon: string; keywords: string
     'scheduled-campaigns': { label: 'Disparos Agendados', icon: 'event', keywords: ['agenda', 'campanha', 'agendar', 'disparo'] },
     catalog: { label: 'Catálogo', icon: 'storefront', keywords: ['catalogo', 'produto', 'loja'] },
     orders: { label: 'Pedidos', icon: 'shopping_bag', keywords: ['pedido', 'venda', 'order'] },
-    calendar: { label: 'Calendário', icon: 'calendar_month', keywords: ['calendario', 'consulta', 'agenda'] }
+    calendar: { label: 'Calendário', icon: 'calendar_month', keywords: ['calendario', 'consulta', 'agenda'] },
+    radar: { label: 'Radar', icon: 'radar', keywords: ['esperando', 'urgente', 'parado', 'esfriando'] },
+    automations: { label: 'Automações', icon: 'account_tree', keywords: ['regra', 'quando', 'gatilho', 'webhook'] },
+    'ai-evolution': { label: 'Evolução da IA', icon: 'school', keywords: ['ensinar', 'custo', 'gasto', 'aprender'] },
+    protection: { label: 'Proteção & Ritmo', icon: 'shield', keywords: ['horario', 'limite', 'bloqueio', 'aquecimento'] }
 };
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({ onNavigate }) => {

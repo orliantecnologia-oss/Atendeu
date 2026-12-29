@@ -195,4 +195,7 @@ test('relatório conta o funil e o tempo de resposta', async () => {
     assert.equal(result.funnel.new, 1);
     assert.equal(result.avgResponseTime, 2);
     assert.equal(result.totalMessages, 2);
+    assert.deepEqual(result.previous, { totalLeads: 0, totalMessages: 0, totalOrders: 0, revenue: 0 });
+    await db.run("INSERT INTO messages (session_id, chat_id, role, content, timestamp) VALUES (?, ?, 'user', 'x', ?)", [id, chat, Date.now() - 10 * 86400000]);
+    assert.equal((await stats.getDashboardStats(id, '7d')).previous.totalMessages, 1, 'compara com o período anterior');
 });

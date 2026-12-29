@@ -1,4 +1,5 @@
 const { OpenAI } = require('openai');
+const aiUsage = require('../aiUsage');
 const { AI_MODEL, AI_FALLBACK_MODELS, AI_AUDIO_MODEL } = require('../../config');
 
 const BASE_URL = 'https://openrouter.ai/api/v1';
@@ -27,12 +28,14 @@ class OpenRouterService {
         return client;
     }
 
-    async complete(apiKey, { model, messages, maxTokens = 700, temperature = 0.5, json = false }) {
+    async complete(apiKey, { model, messages, maxTokens = 700, temperature = 0.5, json = false, track }) {
+        if (track) await aiUsage.assertBudget(track);
         const params = { model: model || AI_MODEL, messages, max_tokens: maxTokens, temperature };
         // A OpenRouter tenta os modelos seguintes se o principal sair do ar ou for aposentado.
         if (AI_FALLBACK_MODELS.length) params.models = [params.model, ...AI_FALLBACK_MODELS.filter((m) => m !== params.model)];
         if (json) params.response_format = { type: 'json_object' };
         const completion = await this.getClient(apiKey).chat.completions.create(params);
+        if (track) await aiUsage.record(track, completion.usage).catch((err) => console.error('[Custo da IA]', err.message));
         return completion.choices?.[0]?.message?.content || '';
     }
 
@@ -62,7 +65,8 @@ class OpenRouterService {
         return JSON.parse(match[0]);
     }
 
-    async transcribe(buffer, apiKey, format = 'ogg') {
+    async transcribe(buffer, apiKey, format = 'ogg', track = null) {
+        if (track) await aiUsage.assertBudget(track);
         const completion = await this.getClient(apiKey).chat.completions.create({
             model: AI_AUDIO_MODEL,
             temperature: 0,
@@ -77,6 +81,7 @@ class OpenRouterService {
                 }
             ]
         });
+        if (track) await aiUsage.record(track, completion.usage).catch((err) => console.error('[Custo da IA]', err.message));
         const text = completion.choices?.[0]?.message?.content?.trim();
         if (!text) throw new Error('Transcrição vazia.');
         return text;

@@ -10,6 +10,13 @@ class NotificationService {
     }
 
     async create(sessionId, type, message) {
+        if (type === 'ai_error') {
+            // Com a IA fora do ar, cada cliente geraria o mesmo aviso.
+            const recent = await db.get('SELECT * FROM notifications WHERE session_id = ? AND type = ? AND message = ? AND is_read = 0 AND created_at > ?', [
+                sessionId, type, message, Date.now() - 3600000
+            ]);
+            if (recent) return recent;
+        }
         const id = `notif_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
         const notif = { id, session_id: sessionId, type, message, is_read: 0, created_at: Date.now() };
 

@@ -2,10 +2,13 @@ const db = require('../db/database');
 const chatHistory = require('./storage/chatHistory');
 const openRouterService = require('./ai/openrouter');
 const followupService = require('./followupService');
+const suppression = require('./suppression');
+const { publish } = require('./events');
 
 class CrmService {
     constructor() {
         this.io = null;
+        this.tagLocks = new Map();
     }
 
     setIo(io) {
@@ -120,6 +123,7 @@ class CrmService {
     }
 
     async updateLeadStatus(sessionId, chatId, status) {
+        const before = await this.getLead(sessionId, chatId);
         await db.run('UPDATE leads SET status = ?, last_update = ? WHERE session_id = ? AND chat_id = ?', [
             status,
             Date.now(),
@@ -131,6 +135,7 @@ class CrmService {
         // Trigger: COLUMN_MOVE
         if (updatedLead) {
             followupService.checkAndEnroll(sessionId, 'COLUMN_MOVE', status, updatedLead.id, chatId);
+            if (before?.status !== status) publish('stage_changed', sessionId, chatId);
             if (this.io) {
                 this.io.emit('leadUpdated', { sessionId, lead: updatedLead });
             }
@@ -139,40 +144,36 @@ class CrmService {
         return updatedLead;
     }
 
-    async addTag(sessionId, chatId, tagName) {
-        const lead = await this.getLead(sessionId, chatId);
-        if (!lead) return null;
-
-        const tags = new Set(lead.tags || []);
-        tags.add(tagName);
-        const tagsArr = Array.from(tags);
-
-        await db.run('UPDATE leads SET tags = ?, last_update = ? WHERE id = ?', [
-            JSON.stringify(tagsArr),
-            Date.now(),
-            lead.id
-        ]);
-
-        const updated = await this.getLead(sessionId, chatId);
-        if (this.io) this.io.emit('leadUpdated', { sessionId, lead: updated });
-        return updated;
+    /** Uma alteração de etiquetas por vez em cada contato: duas simultâneas perdiam uma delas. */
+    async changeTags(sessionId, chatId, change) {
+        const key = `${sessionId}:${chatId}`;
+        const turn = (this.tagLocks.get(key) || Promise.resolve()).then(async () => {
+            const lead = await this.getLead(sessionId, chatId);
+            if (!lead) return null;
+            const tags = change(lead.tags || []);
+            await db.run('UPDATE leads SET tags = ?, last_update = ? WHERE id = ?', [JSON.stringify(tags), Date.now(), lead.id]);
+            const updated = await this.getLead(sessionId, chatId);
+            if (this.io) this.io.emit('leadUpdated', { sessionId, lead: updated });
+            return updated;
+        });
+        const settled = turn.catch(() => {});
+        this.tagLocks.set(key, settled);
+        settled.then(() => this.tagLocks.get(key) === settled && this.tagLocks.delete(key));
+        return turn;
     }
 
-    async removeTag(sessionId, chatId, tagName) {
-        const lead = await this.getLead(sessionId, chatId);
-        if (!lead) return null;
+    async addTag(sessionId, chatId, tagName) {
+        let isNew = false;
+        const lead = await this.changeTags(sessionId, chatId, (tags) => {
+            isNew = !tags.includes(tagName);
+            return isNew ? [...tags, tagName] : tags;
+        });
+        if (lead && isNew) publish('tag_added', sessionId, chatId, { tag: tagName });
+        return lead;
+    }
 
-        const tags = (lead.tags || []).filter(t => t !== tagName);
-
-        await db.run('UPDATE leads SET tags = ?, last_update = ? WHERE id = ?', [
-            JSON.stringify(tags),
-            Date.now(),
-            lead.id
-        ]);
-
-        const updated = await this.getLead(sessionId, chatId);
-        if (this.io) this.io.emit('leadUpdated', { sessionId, lead: updated });
-        return updated;
+    removeTag(sessionId, chatId, tagName) {
+        return this.changeTags(sessionId, chatId, (tags) => tags.filter((t) => t !== tagName));
     }
 
     async updateLead(sessionId, chatId, updates) {
@@ -220,18 +221,34 @@ class CrmService {
                 [now, profilePicUrl || null, phone, chatId, name || phone, sessionId, chatId]
             );
         }
+        // Contato apagado que volta a escrever é atendido, mas segue fora das campanhas até pedir VOLTAR.
+        if (changes && (await suppression.has(sessionId, chatId))) await this.setOptOut(sessionId, chatId, true);
         const lead = await this.getLead(sessionId, chatId);
-        if (changes) await followupService.checkAndEnroll(sessionId, 'NEW_LEAD', null, lead.id, chatId);
+        if (changes) {
+            await followupService.checkAndEnroll(sessionId, 'NEW_LEAD', null, lead.id, chatId);
+            publish('new_lead', sessionId, chatId);
+        }
         if (this.io) this.io.emit('leadUpdated', { sessionId, lead });
         return lead;
     }
 
-    async setBotPaused(sessionId, chatId, paused) {
-        await db.run('UPDATE leads SET bot_paused = ? WHERE session_id = ? AND chat_id = ?', [paused ? 1 : 0, sessionId, chatId]);
+    /** waiting: o cliente ficou esperando uma pessoa. Sem isso, a conversa sumiria da vista da equipe. */
+    async setBotPaused(sessionId, chatId, paused, { waiting = false } = {}) {
+        await db.run(
+            `UPDATE leads SET bot_paused = ?, needs_human_since = CASE WHEN ? THEN COALESCE(needs_human_since, ?) ELSE NULL END,
+                bot_resumed_at = CASE WHEN ? THEN bot_resumed_at ELSE ? END WHERE session_id = ? AND chat_id = ?`,
+            [paused ? 1 : 0, paused && waiting ? 1 : 0, Date.now(), paused ? 1 : 0, Date.now(), sessionId, chatId]
+        );
+    }
+
+    /** Uma pessoa respondeu pelo painel. */
+    async markAnswered(sessionId, chatId) {
+        await db.run('UPDATE leads SET needs_human_since = NULL WHERE session_id = ? AND chat_id = ?', [sessionId, chatId]);
     }
 
     async setOptOut(sessionId, chatId, optedOut) {
         await db.run('UPDATE leads SET opted_out = ? WHERE session_id = ? AND chat_id = ?', [optedOut ? 1 : 0, sessionId, chatId]);
+        if (!optedOut) await suppression.remove(sessionId, chatId);
         if (optedOut) {
             await db.run("UPDATE followup_jobs SET status = 'cancelled' WHERE session_id = ? AND chat_id = ? AND status = 'pending'", [sessionId, chatId]);
         }
@@ -280,6 +297,8 @@ class CrmService {
                 lead.sentiment
             ]
         );
+        publish('new_lead', sessionId, chatId);
+        for (const tag of Array.isArray(lead.tags) ? lead.tags : []) publish('tag_added', sessionId, chatId, { tag });
         if (this.io) {
             this.io.emit('leadUpdated', { sessionId, lead });
         }
@@ -303,7 +322,7 @@ class CrmService {
         return leads.filter((l) => l.tags && l.tags.includes(tag));
     }
 
-    async autoQualify(sessionId, chatId, apiKey, model) {
+    async autoQualify(sessionId, chatId, apiKey, model, track) {
         const history = await chatHistory.getHistory(sessionId, chatId, 12);
         if (history.length < 2) return null;
         const columns = await this.getColumns(sessionId);
@@ -320,7 +339,7 @@ ${columns.map((c) => `- ${c.id} (${c.title})`).join('\n')}
 
 Responda: {"column_id":"id da coluna","temperature":"cold|warm|hot","summary":"resumo em 1 frase","name":"nome informado pelo cliente ou null","email":"e-mail informado ou null"}`,
                 apiKey,
-                { model, maxTokens: 300 }
+                { model, maxTokens: 300, track }
             );
             if (!columns.some((c) => c.id === result.column_id)) return null;
 

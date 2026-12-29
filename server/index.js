@@ -28,6 +28,10 @@ const followupService = require('./services/followupService');
 const broadcastService = require('./services/broadcastService');
 const notificationService = require('./services/notificationService');
 const schedulingService = require('./services/schedulingService');
+const automationService = require('./services/automationService');
+const radarService = require('./services/radarService');
+const backupService = require('./services/backupService');
+const { resumeAfterHours } = require('./services/baileys/messageHandler');
 const openRouter = require('./services/ai/openrouter');
 const { authenticate, requireAuth, requireActivePlan } = require('./middleware/tenant');
 const requireSession = require('./middleware/session');
@@ -45,6 +49,7 @@ function createApp() {
 
     crmService.setIo(events);
     notificationService.setIo(events);
+    automationService.init(sessionManager);
 
     app.disable('x-powered-by');
     app.set('trust proxy', 'loopback'); // só o Nginx local pode informar o IP real do visitante
@@ -143,7 +148,7 @@ function createApp() {
     });
 
     setupSocket(io, sessionManager);
-    return { app, server, io, sessionManager };
+    return { app, server, io, sessionManager, events };
 }
 
 function setupSocket(io, sessionManager) {
@@ -212,6 +217,7 @@ async function factoryReset(sessionManager) {
     const targets = [
         ...['', '-wal', '-shm'].map((suffix) => path.join(root, `database.sqlite${suffix}`)),
         path.join(root, 'auth_info_baileys'),
+        path.join(root, 'backups'),
         ...['storage', 'quick_reply_media', 'public', 'temp'].map((dir) => path.join(config.DATA_DIR, dir))
     ];
     for (const target of targets) fs.rmSync(target, { recursive: true, force: true });
@@ -220,10 +226,21 @@ async function factoryReset(sessionManager) {
 async function start() {
     await db.ready;
     webhookDispatcher.init(db);
-    const { server, io, sessionManager } = createApp();
+    const { server, io, sessionManager, events } = createApp();
     await sessionManager.initialize();
     await broadcastService.resumeAll(sessionManager);
-    const jobs = setInterval(() => followupService.processJobs(chatService, sessionManager), 30000);
+    const logFailure = (name) => (err) => logger.error(name, { error: err.message });
+    let resuming = false;
+    const jobs = setInterval(() => {
+        followupService.processJobs(chatService, sessionManager);
+        radarService.alertWaiting(sessionManager).catch(logFailure('Aviso de espera'));
+        if (resuming) return;
+        resuming = true;
+        resumeAfterHours(sessionManager, events).catch(logFailure('Retomada do expediente')).finally(() => { resuming = false; });
+    }, 30000);
+    const maintain = () => backupService.maintenance().catch(logFailure('Backup diário'));
+    maintain();
+    const housekeeping = setInterval(maintain, 3600000);
 
     await new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -236,6 +253,7 @@ async function start() {
         if (closing) return;
         closing = true;
         clearInterval(jobs);
+        clearInterval(housekeeping);
         sessionManager.stopAll();
         io.close();
         await db.close().catch(() => {});

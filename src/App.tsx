@@ -81,7 +81,24 @@ const ReportingDashboard = React.lazy(() =>
     import('./components/features/ReportingDashboard').then((module) => ({ default: module.ReportingDashboard }))
 );
 
+const Radar = React.lazy(() =>
+    import('./components/features/Radar').then((module) => ({ default: module.Radar }))
+);
+const Automations = React.lazy(() =>
+    import('./components/features/Automations').then((module) => ({ default: module.Automations }))
+);
+const AIEvolution = React.lazy(() =>
+    import('./components/features/AIEvolution').then((module) => ({ default: module.AIEvolution }))
+);
+const ProtectionConfig = React.lazy(() =>
+    import('./components/features/ProtectionConfig').then((module) => ({ default: module.ProtectionConfig }))
+);
+
 type TabKey =
+    | 'radar'
+    | 'automations'
+    | 'ai-evolution'
+    | 'protection'
     | 'dashboard'
     | 'whatsapp-bot'
     | 'personality'
@@ -201,6 +218,14 @@ const AppContent: React.FC = () => {
                 return <OrderDashboard />;
             case 'calendar':
                 return <CalendarManager />;
+            case 'radar':
+                return <Radar />;
+            case 'automations':
+                return <Automations />;
+            case 'ai-evolution':
+                return <AIEvolution />;
+            case 'protection':
+                return <ProtectionConfig />;
             case 'reports':
                 return <ReportingDashboard />;
             default:

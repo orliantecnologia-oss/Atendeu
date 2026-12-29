@@ -1,4 +1,7 @@
 const db = require('../db/database');
+const pacing = require('./pacingService');
+const suppression = require('./suppression');
+const chatHistory = require('./storage/chatHistory');
 const { assertSafeUrl } = require('../utils/netGuard');
 
 // Utility sleep function
@@ -244,8 +247,21 @@ class BroadcastService {
         contact.chatId = contact.chatId || contact.chat_id;
         const lead = await db.get('SELECT opted_out FROM leads WHERE session_id = ? AND chat_id = ?', [campaign.sessionId, contact.chatId]);
 
+        const skip = contact.status === 'skipped' || lead?.opted_out || (await suppression.has(campaign.sessionId, contact.chatId));
+        if (!skip) {
+            const gate = await pacing.check(campaign.sessionId, session.config);
+            if (!gate.ok) {
+                // Continua "em andamento" e volta sozinha quando a janela abrir.
+                campaign.waiting = { until: gate.until, reason: gate.reason };
+                campaign.timeoutId = setTimeout(() => this.step(campaignId, sessionManager), Math.max(1000, gate.until - Date.now()) + Math.random() * 300000);
+                campaign.timeoutId.unref();
+                return;
+            }
+        }
+        campaign.waiting = null;
+
         try {
-            if (lead?.opted_out) {
+            if (skip) {
                 contact.status = 'skipped';
                 campaign.stats.skipped = (campaign.stats.skipped || 0) + 1;
             } else {
@@ -254,6 +270,8 @@ class BroadcastService {
                 contact.status = 'sent';
                 contact.currentStep = 0; // Resetar para próxima vez se reutilizar contato
                 campaign.stats.sent++;
+                await pacing.record(campaign.sessionId);
+                await this.remember(campaign, contact).catch((err) => console.error('[Broadcast] Histórico:', err.message));
             }
         } catch (e) {
             console.error(`[Broadcast] Falha envio ${contact.chatId}:`, e.message);
@@ -294,6 +312,31 @@ class BroadcastService {
             campaign.status = 'completed';
             await this.updateCampaignState(campaign);
             this.activeCampaigns.delete(campaignId);
+        }
+    }
+
+    /** Deixa o texto no histórico: quando o cliente responder "quero", a IA sabe do que se trata. */
+    async remember(campaign, contact) {
+        const steps = Array.isArray(campaign.messageConfig) ? campaign.messageConfig : [campaign.messageConfig];
+        const text = steps.map((s) => (s.type === 'delay' ? '' : this.processMessageContent(s.content, contact))).filter(Boolean).join('\n');
+        if (text) await chatHistory.addCampaignMessage(campaign.sessionId, contact.chatId, `[Campanha] ${text}`);
+    }
+
+    /** Tira os dados de um contato de todas as campanhas da sessão. */
+    async forgetContact(sessionId, chatId) {
+        const scrub = (audience) => {
+            let found = false;
+            audience.forEach((c, i) => {
+                if ((c.chatId || c.chat_id) !== chatId) return;
+                found = true;
+                audience[i] = { chatId: 'removido', name: '', status: c.status === 'pending' ? 'skipped' : c.status, currentStep: 0 };
+            });
+            return found;
+        };
+        for (const row of await db.all('SELECT id, audience FROM broadcast_campaigns WHERE session_id = ? AND instr(audience, ?) > 0', [sessionId, chatId])) {
+            const active = this.activeCampaigns.get(row.id);
+            const audience = active ? active.audience : JSON.parse(row.audience);
+            if (scrub(audience)) await db.run('UPDATE broadcast_campaigns SET audience = ? WHERE id = ?', [JSON.stringify(audience), row.id]);
         }
     }
 
@@ -396,6 +439,7 @@ class BroadcastService {
                 stats,
                 progress: Math.round((row.current_index / Math.max(audience.length, 1)) * 100),
                 scheduledAt: options.scheduledAt,
+                waiting: (row.status === 'running' && this.activeCampaigns.get(row.id)?.waiting) || null,
                 audienceCount: audience.length,
                 createdAt: row.created_at
             };
@@ -410,7 +454,8 @@ class BroadcastService {
                 status: c.status,
                 stats: c.stats,
                 progress: Math.round((c.currentIndex / Math.max(c.audience.length, 1)) * 100),
-                scheduledAt: c.options.scheduledAt
+                scheduledAt: c.options.scheduledAt,
+                waiting: (c.status === 'running' && c.waiting) || null
             };
         }
 

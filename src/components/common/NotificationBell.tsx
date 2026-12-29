@@ -29,7 +29,7 @@ export const NotificationBell: React.FC<{ sessionId?: string }> = ({ sessionId }
 
     const playSound = (type: keyof typeof SOUNDS) => {
         if (!preferences.soundEnabled) return;
-        const audio = new Audio(SOUNDS[type]);
+        const audio = new Audio(SOUNDS[type] || SOUNDS.system);
         audio.play().catch(e => console.error('Erro ao tocar som:', e));
     };
 

@@ -15,6 +15,7 @@ const broadcastService = require('../services/broadcastService');
 const notificationService = require('../services/notificationService');
 const quickReplyMediaService = require('../services/quickReplyMediaService');
 const copilotService = require('../services/copilotService');
+const learningService = require('../services/learningService');
 
 /** Rotas de /api/sessions. O login já foi validado antes de chegar aqui. */
 module.exports = (sessionManager, io) => {
@@ -59,10 +60,13 @@ module.exports = (sessionManager, io) => {
         res.json(await knowledgeBase.addDocument(req.sessionId, req.file));
     });
 
-    router.delete('/knowledge/:filename', (req, res) => {
+    router.delete('/knowledge/:filename', async (req, res) => {
+        if (req.params.filename === knowledgeBase.TAUGHT) await learningService.clearTaught(req.sessionId);
         knowledgeBase.deleteDocument(req.sessionId, req.params.filename);
         res.json({ success: true });
     });
+
+    router.use(require('./intelligence')(sessionManager));
 
     // --- CRM ---
     router.get('/leads', async (req, res) => {
@@ -177,6 +181,7 @@ module.exports = (sessionManager, io) => {
             };
             const content = type === 'text' ? text : { url: file.path };
             const sent = await chatService.sendMessage(req.sessionId, req.params.chatId, content, type, options, sessionManager);
+            await crmService.markAnswered(req.sessionId, req.params.chatId);
             res.json({ success: true, id: sent?.key?.id });
         } finally {
             if (file) fs.rm(file.path, { force: true }, () => {});

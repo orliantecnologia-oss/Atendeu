@@ -24,7 +24,7 @@ test('cadastro, navegação e criação de bot', async ({ page, request }) => {
     await page.reload();
     await expect(page.locator('aside').first()).toBeVisible();
 
-    for (const tab of ['whatsapp-bot', 'live-chat', 'leads', 'calendar', 'catalog', 'reports', 'broadcast']) {
+    for (const tab of ['whatsapp-bot', 'live-chat', 'leads', 'calendar', 'catalog', 'reports', 'broadcast', 'radar', 'automations', 'ai-evolution', 'protection', 'api-integration']) {
         await page.evaluate((id) => window.dispatchEvent(new CustomEvent('navigate-to-tab', { detail: id })), tab);
         await expect(page.getByText(/algo deu errado/i)).toHaveCount(0);
         await page.waitForTimeout(300);

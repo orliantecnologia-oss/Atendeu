@@ -23,7 +23,12 @@ const CORE_TABS = [
     'live-chat',
     'test-lab',
     'reports',
-    'api-config'
+    'api-config',
+    'api-integration',
+    'radar',
+    'automations',
+    'ai-evolution',
+    'protection'
 ];
 
 export const MODULE_CONFIGS: Record<ActivityModule, ModuleConfig> = {

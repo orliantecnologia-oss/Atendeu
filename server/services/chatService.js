@@ -38,7 +38,7 @@ class ChatService {
      */
     async toggleBotPause(sessionId, chatId, paused) {
         try {
-            await db.run('UPDATE leads SET bot_paused = ? WHERE session_id = ? AND chat_id = ?', [paused ? 1 : 0, sessionId, chatId]);
+            await require('./crmService').setBotPaused(sessionId, chatId, !!paused);
             return { success: true, chatId, paused };
         } catch (error) {
             console.error('[ChatService] Error toggling bot:', error);
