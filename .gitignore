@@ -43,6 +43,7 @@ lint_output.txt
 lint_report.json
 errors_only.txt
 *.sqlite*
+backups/
 !server/db/schema.sql
 
 # Segredos e dados de clientes
