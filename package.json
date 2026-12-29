@@ -1,0 +1,115 @@
+{
+    "name": "multbot",
+    "private": true,
+    "version": "3.0.0",
+    "main": "electron/main.cjs",
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "preview": "vite preview",
+        "electron:dev": "concurrently -k \"cross-env BROWSER=none npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
+        "electron:build": "vite build && electron-builder",
+        "lint": "eslint .",
+        "format": "prettier --write .",
+        "test": "vitest run",
+        "test:e2e": "playwright test",
+        "typecheck": "tsc --noEmit",
+        "test:server": "npm --prefix server test"
+    },
+    "dependencies": {
+        "@hello-pangea/dnd": "^18.0.1",
+        "crypto-js": "^4.2.0",
+        "groq-sdk": "^1.6.0",
+        "jspdf": "^4.2.1",
+        "jspdf-autotable": "^5.0.9",
+        "qrcode": "^1.5.4",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "react-is": "^19.3.1",
+        "recharts": "^3.11.3",
+        "socket.io-client": "^4.8.4",
+        "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+    },
+    "devDependencies": {
+        "@eslint/js": "^9.39.5",
+        "@playwright/test": "^1.66.1",
+        "@testing-library/jest-dom": "^6.9.1",
+        "@testing-library/react": "^16.3.2",
+        "@types/crypto-js": "^4.2.2",
+        "@types/node": "^24.0.0",
+        "@types/react": "^19.2.8",
+        "@types/react-dom": "^19.2.3",
+        "@typescript-eslint/eslint-plugin": "^8.79.0",
+        "@typescript-eslint/parser": "^8.79.0",
+        "@vitejs/plugin-react": "^6.4.0",
+        "autoprefixer": "^10.4.23",
+        "concurrently": "^10.1.0",
+        "cross-env": "^10.1.0",
+        "dotenv": "^18.0.10",
+        "electron": "^45.8.2",
+        "electron-builder": "^26.18.0",
+        "eslint": "^9.39.5",
+        "eslint-config-prettier": "^10.1.8",
+        "eslint-plugin-react": "^7.37.5",
+        "eslint-plugin-react-hooks": "^7.1.1",
+        "globals": "^17.2.0",
+        "jsdom": "^31.3.0",
+        "postcss": "^8.5.6",
+        "prettier": "^3.8.1",
+        "tailwindcss": "^3.4.19",
+        "typescript": "~6.0.3",
+        "typescript-eslint": "^8.79.0",
+        "vite": "^8.4.6",
+        "vitest": "^5.1.2",
+        "wait-on": "^9.5.1"
+    },
+    "build": {
+        "appId": "com.multibotai.app",
+        "productName": "MultBot IA",
+        "directories": {
+            "output": "dist-electron"
+        },
+        "files": [
+            "dist/**/*",
+            "electron/**/*",
+            "server/**/*",
+            "!server/.wwebjs_auth/**",
+            "!server/.wwebjs_cache/**",
+            "!server/auth_info_baileys/**",
+            "!server/sessions/**",
+            "!server/node_modules/.cache/**",
+            "!server/certs/**",
+            "!server/storage/**",
+            "!server/logs/**",
+            "!server/public/uploads/**",
+            "!server/temp/**",
+            "!server/temp_uploads/**",
+            "!server/test/**",
+            "!server/**/*.sqlite*",
+            "!server/**/*.p12",
+            "!server/.env*",
+            "!server/.jwt_secret",
+            "!server/test*.js",
+            "!server/check_*.js",
+            "!server/trigger_reset.js",
+            "!server/list-http.js"
+        ],
+        "asarUnpack": [
+            "server/**/*"
+        ],
+        "win": {
+            "target": "portable",
+            "forceCodeSigning": false
+        }
+    },
+    "engines": {
+        "node": ">=22.22.2"
+    },
+    "overrides": {
+        "app-builder-lib": {
+            "semver": "^7.8.6",
+            "tar": "^8.0.2"
+        }
+    }
+}

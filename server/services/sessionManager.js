@@ -1,0 +1,220 @@
+const crypto = require('crypto');
+const BaileysConnection = require('./baileys/connection');
+const { handleMessage, handleManualReply } = require('./baileys/messageHandler');
+const { buildSystemPrompt } = require('./ai/prompt');
+const { parseResponse } = require('./ai/commands');
+const openRouter = require('./ai/openrouter');
+const knowledgeBase = require('./knowledgeBase');
+const catalogService = require('./catalogService');
+const db = require('../db/database');
+const { assertSafeUrl } = require('../utils/netGuard');
+const { MASTER_ADMIN_EMAIL } = require('../config');
+
+const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const HEALING_INTERVAL_MS = 60000;
+// Definidos pelo servidor; a tela devolve a configuração inteira e não pode sobrescrevê-los.
+const SERVER_FIELDS = ['id', 'status', 'companyId', 'company_id'];
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+class SessionManager {
+    constructor(io) {
+        this.io = io;
+        this.sessions = new Map(); // id -> { connection, config, companyId }
+        io.resolveCompany = (sessionId) => this.sessions.get(sessionId)?.companyId || null;
+    }
+
+    async initialize() {
+        const rows = await db.all('SELECT * FROM sessions');
+        const fallbackCompany = await this.findLegacyOwner();
+        for (const row of rows) {
+            try {
+                const companyId = row.company_id || fallbackCompany;
+                const config = { ...JSON.parse(row.config), id: row.id };
+                await this.addSession(config, companyId);
+            } catch (err) {
+                console.error(`[SessionManager] Sessão ${row.id} não carregada:`, err.message);
+            }
+        }
+        await db.run(
+            `UPDATE quick_replies SET company_id = COALESCE(
+                (SELECT company_id FROM sessions WHERE sessions.id = quick_replies.session_id), ?) WHERE company_id IS NULL`,
+            [fallbackCompany]
+        );
+        this.healingTimer = setInterval(() => this.heal(), HEALING_INTERVAL_MS);
+        console.log(`[SessionManager] ${this.sessions.size} sessões carregadas.`);
+    }
+
+    /** Sessões antigas não guardavam o dono: vão para o administrador ou para a única empresa existente. */
+    async findLegacyOwner() {
+        const master = await db.get('SELECT company_id FROM users WHERE lower(email) = ?', [MASTER_ADMIN_EMAIL]);
+        if (master) return master.company_id;
+        const companies = await db.all('SELECT id FROM companies LIMIT 2');
+        return companies.length === 1 ? companies[0].id : null;
+    }
+
+    heal() {
+        for (const [id, { config, connection }] of this.sessions) {
+            if (config.active && !connection.isBusy && !connection.stopped) {
+                console.log(`[SessionManager] Recuperando a sessão ${id}.`);
+                connection.reconnectAttempts = 0;
+                connection.start().catch((err) => console.error(`[SessionManager] ${id}:`, err.message));
+            }
+        }
+    }
+
+    async save({ config, companyId }) {
+        await db.run(
+            `INSERT INTO sessions (id, company_id, name, config, is_active) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET company_id = excluded.company_id, name = excluded.name,
+                config = excluded.config, is_active = excluded.is_active`,
+            [config.id, companyId, config.name, JSON.stringify(config), config.active ? 1 : 0]
+        );
+    }
+
+    async addSession(config, companyId) {
+        const getConfig = () => this.sessions.get(config.id)?.config;
+        const connection = new BaileysConnection(
+            this.io,
+            {
+                onMessage: (sock, msg) => {
+                    const current = getConfig();
+                    return current && handleMessage(sock, msg, current, this.io, getConfig);
+                },
+                onManualReply: (sock, msg) => {
+                    const current = getConfig();
+                    return current && handleManualReply(sock, msg, current, this.io);
+                }
+            },
+            config.id,
+            getConfig
+        );
+        const session = { connection, config, companyId };
+        this.sessions.set(config.id, session);
+        await this.save(session);
+        connection.start().catch((err) => console.error(`[SessionManager] ${config.id}:`, err.message));
+        return session;
+    }
+
+    async createSession(sessionId, companyId) {
+        if (!SESSION_ID.test(sessionId)) throw httpError(400, 'ID de sessão inválido.');
+        if (this.sessions.has(sessionId)) throw httpError(409, 'Já existe uma sessão com este ID.');
+        return this.addSession(
+            {
+                id: sessionId,
+                name: `Sessão ${sessionId}`,
+                active: false,
+                apiKey: '',
+                systemPrompt: '',
+                signature: 'MultBot',
+                objective: '',
+                restrictions: '',
+                greeting: '',
+                tone: '',
+                allowGroups: false,
+                crmActive: true,
+                catalogEnabled: false,
+                schedulingEnabled: false,
+                efipay_client_id: '',
+                efipay_client_secret: '',
+                efipay_pix_key: '',
+                efipay_sandbox: false,
+                webhookEnabled: false,
+                webhookUrl: '',
+                apiExternalKey: `sk-${crypto.randomBytes(24).toString('hex')}`
+            },
+            companyId
+        );
+    }
+
+    async deleteSession(sessionId) {
+        const session = this.sessions.get(sessionId);
+        if (!session) return;
+        await session.connection.logout();
+        await db.run('DELETE FROM sessions WHERE id = ?', [sessionId]);
+        this.io.emit('sessionDeleted', sessionId); // antes de remover do mapa: o dono ainda é conhecido
+        this.sessions.delete(sessionId);
+    }
+
+    canAccess(user, sessionId) {
+        const session = this.sessions.get(sessionId);
+        if (!session) return false;
+        return session.companyId ? session.companyId === user.companyId : user.isMaster;
+    }
+
+    getSession(sessionId) {
+        return this.sessions.get(sessionId);
+    }
+
+    toPublic({ config, connection }) {
+        return {
+            ...config,
+            status: { connected: connection.isConnected, qr: connection.qrCode, user: connection.sock?.user }
+        };
+    }
+
+    listFor(user) {
+        return [...this.sessions.entries()].filter(([id]) => this.canAccess(user, id)).map(([, s]) => this.toPublic(s));
+    }
+
+    idsFor(user) {
+        return [...this.sessions.keys()].filter((id) => this.canAccess(user, id));
+    }
+
+    findByApiKey(apiKey, sessionId) {
+        const given = crypto.createHash('sha256').update(String(apiKey)).digest();
+        const matches = (s) =>
+            s?.config.apiExternalKey &&
+            crypto.timingSafeEqual(crypto.createHash('sha256').update(s.config.apiExternalKey).digest(), given);
+        if (sessionId) {
+            const session = this.sessions.get(sessionId);
+            if (matches(session)) return session;
+        }
+        return [...this.sessions.values()].find(matches) || null;
+    }
+
+    async updateSessionConfig(sessionId, changes) {
+        const session = this.sessions.get(sessionId);
+        if (!session) throw httpError(404, 'Sessão não encontrada.');
+        const next = { ...changes };
+        for (const field of SERVER_FIELDS) delete next[field];
+
+        if (next.webhookUrl && next.webhookUrl !== session.config.webhookUrl) {
+            next.webhookUrl = await assertSafeUrl(next.webhookUrl).catch((err) => {
+                throw httpError(400, `Webhook: ${err.message}`);
+            });
+        }
+        // Telas que ainda não carregaram enviam textos vazios; isso não pode apagar a personalidade do bot.
+        for (const field of ['systemPrompt', 'objective', 'restrictions', 'greeting', 'signature', 'tone']) {
+            if (next[field] === '' && session.config[field]) delete next[field];
+        }
+
+        const activated = next.active && !session.config.active;
+        session.config = { ...session.config, ...next };
+        await this.save(session);
+        this.io.emit('configUpdated', { sessionId, config: session.config });
+        if (activated && !session.connection.isBusy) {
+            session.connection.start().catch((err) => console.error(`[SessionManager] ${sessionId}:`, err.message));
+        }
+        return session.config;
+    }
+
+    /** Laboratório de Testes: mesmo prompt do atendimento real, sem executar os comandos. */
+    async testSession(sessionId, message, history = []) {
+        const { config } = this.sessions.get(sessionId);
+        const prompt = buildSystemPrompt(config, {
+            knowledge: knowledgeBase.getRelevantContext(sessionId, message),
+            products: config.catalogEnabled ? await catalogService.getAvailableProducts(sessionId) : []
+        });
+        const messages = [...history.slice(-20).map((m) => ({ fromMe: m.role === 'assistant', body: m.content })), { fromMe: false, body: message }];
+        const { text, commands } = parseResponse(await openRouter.generateResponse(messages, prompt, config.apiKey, { model: config.model }));
+        return { response: text, commands };
+    }
+
+    stopAll() {
+        clearInterval(this.healingTimer);
+        for (const { connection } of this.sessions.values()) connection.stop();
+    }
+}
+
+module.exports = SessionManager;

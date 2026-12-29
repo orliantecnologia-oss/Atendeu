@@ -1,0 +1,68 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Build & Dist
+dist-electron
+release
+*.exe
+*.dmg
+*.deb
+*.rpm
+
+# Temporary
+temp_uploads
+server/sessions
+server/.wwebjs_auth
+server/.wwebjs_cache
+server/error_startup.txt
+
+# Lint & Reports
+lint_output.txt
+lint_report.json
+errors_only.txt
+*.sqlite*
+!server/db/schema.sql
+
+# Segredos e dados de clientes
+.env
+.env.*
+!.env.example
+.jwt_secret
+*.p12
+*.pem
+server/certs
+server/storage
+server/temp
+server/public/uploads
+server/auth_info_baileys
+*.zip
+test-results
+playwright-report
+
+
+# Contêm o segredo que assina as licenças: não publicar
+License Generator/
+BUILD-LICENSE-GENERATOR.bat
+src/services/licenseService.ts
