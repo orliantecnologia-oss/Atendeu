@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala ou atualiza o programa do MultBot. Não usa root, não abre portas e não altera nada fora da pasta do usuário.
+# Instala ou atualiza o programa do Atendeu. Não usa root, não abre portas e não altera nada fora da pasta do usuário.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
@@ -7,7 +7,7 @@ falha() { echo "ERRO: $*" >&2; exit 1; }
 
 command -v node >/dev/null || falha "falta o Node.js 22.16 ou mais novo."
 node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=16)?0:1)' \
-  || falha "este Node ($(node -v)) é antigo. O MultBot precisa do 22.16 ou mais novo."
+  || falha "este Node ($(node -v)) é antigo. O Atendeu precisa do 22.16 ou mais novo."
 
 # Atrás de um proxy que inspeciona a conexão, o Node só confia nos certificados do sistema se for avisado.
 if [ -z "${NODE_EXTRA_CA_CERTS:-}" ] && [ -f /etc/ssl/certs/ca-certificates.crt ]; then

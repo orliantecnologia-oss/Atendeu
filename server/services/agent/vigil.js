@@ -1,5 +1,5 @@
 /**
- * A máquina do Muse é suspensa quando fica parada, e aí nada roda nela: nem o gancho, nem o MultBot.
+ * A máquina do Muse é suspensa quando fica parada, e aí nada roda nela: nem o gancho, nem o Atendeu.
  * Aqui fica anotado quando ela sumiu e quando o plantão (a tarefa agendada que a mantém ocupada) passou.
  * Fica em arquivo porque às vezes ela volta como se tivesse sido reiniciada.
  */
@@ -26,7 +26,7 @@ const length = (ms) => {
 class Vigil {
     constructor(file = FILE) {
         this.file = file;
-        this.beat = null; // última vez em que o MultBot estava vivo
+        this.beat = null; // última vez em que o Atendeu estava vivo
         this.sleeps = []; // [{ from, to, restarted }]
         this.rounds = []; // quando o plantão passou
         this.noticedAt = 0;
@@ -83,7 +83,7 @@ class Vigil {
         if (slept.to - slept.from < NOTICE_MS || now - this.noticedAt < NOTICE_EVERY) return null;
         this.noticedAt = now;
         this.save(now);
-        return `A máquina do Muse ficou parada por ${length(slept.to - slept.from)}, das ${localTime(new Date(slept.from))} às ${localTime(new Date(slept.to))}. As mensagens que chegaram nesse tempo são respondidas agora. Se repetir, peça ao Muse: "confira o plantão do MultBot".`;
+        return `A máquina do Muse ficou parada por ${length(slept.to - slept.from)}, das ${localTime(new Date(slept.from))} às ${localTime(new Date(slept.to))}. As mensagens que chegaram nesse tempo são respondidas agora. Se repetir, peça ao Muse: "confira o plantão do Atendeu".`;
     }
 
     report(now = Date.now()) {

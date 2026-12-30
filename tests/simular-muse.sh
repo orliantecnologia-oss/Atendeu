@@ -24,7 +24,7 @@ gancho="$HOME/hooks/scripts/multbot.sh"
 
 multbot testar "Oi, quem fala?"
 HATCH_HOOK_DRY_RUN=1 "$gancho" | grep "^SILENCIO would wake"
-"$gancho" | grep "^ACORDA MultBot: uma conversa"
+"$gancho" | grep "^ACORDA Atendeu: uma conversa"
 "$gancho" | grep "^SILENCIO"
 conversa="$(multbot proxima)"
 ref="$(sed -n 's/^CONVERSA \([^ ]*\).*/\1/p' <<<"$conversa")"

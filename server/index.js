@@ -1,4 +1,4 @@
-/** Servidor do MultBot: atende a linha de comando do Muse e o painel. Só escuta nesta máquina. */
+/** Servidor do Atendeu: atende a linha de comando do Muse e o painel. Só escuta nesta máquina. */
 const config = require('./config'); // primeiro: define fuso, segredos e pastas
 const crypto = require('crypto');
 const http = require('http');
@@ -77,7 +77,7 @@ function createApp() {
     const panel = createPanel(bridge);
     const commands = createCommands(bridge, panel.operations);
     const state = { ready: false, shutdown: () => {} };
-    sessionManager.onLoggedOut = () => bridge.notice('o WhatsApp foi desvinculado do MultBot. Para voltar, abra o Espaço MultBot e leia o QR Code.');
+    sessionManager.onLoggedOut = () => bridge.notice('o WhatsApp foi desvinculado do Atendeu. Para voltar, abra o Espaço Atendeu e leia o QR Code.');
     sessionManager.onOwnerMessage = (sessionId, text) => ownerService.handle(sessionManager, sessionId, text);
     automationService.init(sessionManager);
 
@@ -88,7 +88,7 @@ function createApp() {
             const { comando, args, entrada, arquivos } = await readBody(req);
             if (!state.ready) return reply(res, 503, { error: 'Iniciando.' });
             if (comando === 'parar') {
-                reply(res, 200, { codigo: 0, texto: 'MultBot parado.' });
+                reply(res, 200, { codigo: 0, texto: 'Atendeu parado.' });
                 return void setTimeout(() => state.shutdown(), 100);
             }
             reply(res, 200, await commands(comando, Array.isArray(args) ? args : [], entrada, Array.isArray(arquivos) ? arquivos : []));
@@ -97,20 +97,20 @@ function createApp() {
         async '/api/agente/painel'(req, res) {
             if (!matches(req, LOCAL) && !matches(req, SPACE)) return reply(res, 401, { error: 'Chave do painel inválida.' });
             const { op, args } = await readBody(req);
-            if (!state.ready) return reply(res, 503, { error: 'O MultBot está iniciando.' });
+            if (!state.ready) return reply(res, 503, { error: 'O Atendeu está iniciando.' });
             reply(res, 200, await panel.run(String(op || 'estado'), args));
         }
     };
 
     const server = http.createServer(async (req, res) => {
         const path = req.url.split('?')[0];
-        if (req.method !== 'POST' || !Object.hasOwn(routes, path)) return reply(res, 404, { error: 'Este endereço não existe. O painel fica no Espaço MultBot, dentro do Muse.' });
+        if (req.method !== 'POST' || !Object.hasOwn(routes, path)) return reply(res, 404, { error: 'Este endereço não existe. O painel fica no Espaço Atendeu, dentro do Muse.' });
         try {
             await routes[path](req, res);
         } catch (err) {
             const status = err.status >= 400 && err.status < 600 ? err.status : 500;
             if (status === 500) console.error('[Painel]', err.stack || err.message);
-            reply(res, status, { error: status === 500 ? 'Algo falhou no MultBot. Tente de novo; se continuar, peça ao Muse para ver "multbot log".' : err.message });
+            reply(res, status, { error: status === 500 ? 'Algo falhou no Atendeu. Tente de novo; se continuar, peça ao Muse para ver "multbot log".' : err.message });
         }
     });
     return { server, sessionManager, bridge, panel, commands, state };
@@ -166,7 +166,7 @@ async function start() {
     files.ensureFolders();
     const app = createApp();
     const { server, sessionManager, bridge, state } = app;
-    // A porta vem antes do WhatsApp: se já houver outro MultBot aqui, este para sem disputar a conexão com ele.
+    // A porta vem antes do WhatsApp: se já houver outro Atendeu aqui, este para sem disputar a conexão com ele.
     await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(config.PORT, config.HOST, resolve);
@@ -179,7 +179,7 @@ async function start() {
     backupService.maintenance().catch((err) => console.error('[Manutenção]', err.message));
     await bridge.tick(); // o relógio começa já: a máquina pode dormir logo depois de ligar
     const timers = startJobs(app);
-    console.log(`MultBot ${config.VERSION} em http://${config.HOST}:${config.PORT}`);
+    console.log(`Atendeu ${config.VERSION} em http://${config.HOST}:${config.PORT}`);
 
     let closing = false;
     state.shutdown = async () => {

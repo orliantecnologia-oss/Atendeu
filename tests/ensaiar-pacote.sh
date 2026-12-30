@@ -22,7 +22,7 @@ multbot dono "Dono de Teste" >/dev/null
 multbot persona <<<"Atenda com calma, em nome da Loja de Teste."
 multbot autorizar "11 98765-4321" >/dev/null
 bash "$pacote/instalar.sh"
-multbot status | tee /dev/stderr | grep "MultBot $versao"
+multbot status | tee /dev/stderr | grep "Atendeu $versao"
 multbot persona </dev/null | grep "Loja de Teste"
 multbot status | grep "98765-4321"
 [ "$(cat "$HOME"/workspace/multbot-copias/*/programa/server/package.json | grep -c '"version": "4')" = 1 ]
@@ -61,7 +61,7 @@ mkdir -p "$HOME/quebrado"
 printf '#!/usr/bin/env bash\n[ "$1" = ci ] && { echo "npm sem rede" >&2; exit 1; }\nexit 0\n' > "$HOME/quebrado/npm"
 chmod +x "$HOME/quebrado/npm"; sleep 1
 if PATH="$HOME/quebrado:$PATH" bash "$pacote/instalar.sh"; then echo "devia falhar"; exit 1; fi
-multbot status | grep "MultBot $versao"
+multbot status | grep "Atendeu $versao"
 multbot negocio </dev/null | grep "Aberto das 9h"
 [ "$(ls "$HOME/workspace/multbot-copias" | wc -l)" -ge "$antes" ]
 
@@ -84,7 +84,7 @@ sleep 1
 echo "== código trocado não instala"
 sed -i 's/^commit=.*/commit=0000000000000000000000000000000000000000/' "$pacote/VERSAO"
 if bash "$pacote/instalar.sh"; then echo "devia recusar"; exit 1; fi
-multbot status | grep "MultBot $versao"
+multbot status | grep "Atendeu $versao"
 
 echo "== do zero"
 sed -i "s/^commit=.*/commit=$(git -C "$raiz" rev-parse HEAD)/" "$pacote/VERSAO"

@@ -166,7 +166,7 @@ const operations = {
         await insertContacts(campaign, rows);
         await db.run('UPDATE disparos SET columns = ? WHERE id = ?', [JSON.stringify(columns), id]);
     },
-    /** Usa os contatos que já estão no MultBot, por etiqueta ou etapa. */
+    /** Usa os contatos que já estão no Atendeu, por etiqueta ou etapa. */
     async disparoDosContatos(sessionId, { id, etiqueta, etapa }) {
         const campaign = await editable(sessionId, id);
         const where = ["session_id = ?", "chat_id LIKE '%@s.whatsapp.net'", 'COALESCE(opted_out, 0) = 0'];

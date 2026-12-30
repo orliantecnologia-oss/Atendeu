@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linha de comando do MultBot. "multbot ajuda" mostra o que ela faz.
+# Linha de comando do Atendeu. "multbot ajuda" mostra o que ela faz.
 set -euo pipefail
 pasta="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 exec node --disable-warning=ExperimentalWarning "$pasta/server/cli.js" "$@"

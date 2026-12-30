@@ -48,11 +48,11 @@ function request(body, timeout = 120000) {
                     try { json = JSON.parse(text); } catch { /* outro programa na porta */ }
                     if (res.statusCode === 200 && json) return resolve(json);
                     if (res.statusCode === 503) return reject(Object.assign(new Error('iniciando'), { starting: true }));
-                    reject(Object.assign(new Error(`A porta ${PORT} respondeu, mas não é este MultBot (${res.statusCode}).`), { foreign: true }));
+                    reject(Object.assign(new Error(`A porta ${PORT} respondeu, mas não é este Atendeu (${res.statusCode}).`), { foreign: true }));
                 });
             }
         );
-        req.on('timeout', () => req.destroy(new Error('O MultBot demorou demais para responder.')));
+        req.on('timeout', () => req.destroy(new Error('O Atendeu demorou demais para responder.')));
         req.on('error', reject);
         req.end(data);
     });
@@ -83,9 +83,9 @@ function allowStart() {
 async function ensureRunning({ supervised = false } = {}) {
     let now = await state();
     if (now === 'up') return;
-    if (now === 'stuck') throw new Error('O MultBot está aberto, mas não responde. Veja: multbot log');
+    if (now === 'stuck') throw new Error('O Atendeu está aberto, mas não responde. Veja: multbot log');
     if (now === 'down') {
-        if (supervised && !allowStart()) throw new Error('O MultBot caiu várias vezes seguidas. Veja: multbot log');
+        if (supervised && !allowStart()) throw new Error('O Atendeu caiu várias vezes seguidas. Veja: multbot log');
         if (fs.existsSync(LOG) && fs.statSync(LOG).size > 5e6) fs.renameSync(LOG, `${LOG}.1`);
         const out = fs.openSync(LOG, 'a', 0o600);
         const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(__dirname, 'index.js')], {
@@ -98,7 +98,7 @@ async function ensureRunning({ supervised = false } = {}) {
         now = await state();
         if (now === 'up') return;
     }
-    throw new Error('O MultBot não iniciou. Veja: multbot log');
+    throw new Error('O Atendeu não iniciou. Veja: multbot log');
 }
 
 /** optional: com arquivos, o texto é dispensável, e nem todo terminal fecha a entrada. Não espero para sempre. */
@@ -161,7 +161,7 @@ function installSpace(slug, { source: given, embed = false } = {}) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(slug || '')) throw new Error('Informe o código (slug) do Espaço que você criou: multbot espaco <slug>');
     const target = path.join(process.env.MULTBOT_ESPACOS || path.join(os.homedir(), 'workspace', 'ts-spaces'), slug);
     if (!fs.existsSync(path.join(target, 'space.json'))) {
-        throw new Error(`Não achei um Espaço em ${target}. Crie antes um Espaço web TypeScript (fullstack) chamado MultBot e use o slug que a plataforma devolver.`);
+        throw new Error(`Não achei um Espaço em ${target}. Crie antes um Espaço web TypeScript (fullstack) chamado Atendeu e use o slug que a plataforma devolver.`);
     }
     const source = panelSource(given);
     const files = fs
@@ -210,7 +210,7 @@ async function shutDown() {
         if ((await state()) === 'down') return;
         await sleep(250);
     }
-    throw new Error('O MultBot não parou. Veja: multbot log');
+    throw new Error('O Atendeu não parou. Veja: multbot log');
 }
 
 /** Volta o banco para uma cópia. O que existe agora vira outra cópia antes: dá para desfazer. */
@@ -249,7 +249,7 @@ async function restore(wanted) {
     fs.renameSync(incoming, DATABASE);
     fs.rmSync(STOPPED, { force: true });
     await ensureRunning();
-    return `Pronto: o MultBot voltou para a cópia ${found.name}. A conexão do WhatsApp continua a mesma.${kept ? `\nO que havia antes ficou guardado em ${kept}. Para desfazer: multbot restaurar ${kept}` : ''}`;
+    return `Pronto: o Atendeu voltou para a cópia ${found.name}. A conexão do WhatsApp continua a mesma.${kept ? `\nO que havia antes ficou guardado em ${kept}. Para desfazer: multbot restaurar ${kept}` : ''}`;
 }
 
 async function main([name = 'ajuda', ...args]) {
@@ -265,7 +265,7 @@ async function main([name = 'ajuda', ...args]) {
 
     if (command === 'copias' || command === 'cópias') {
         const lines = listBackups().map((b) => `${b.name}  ${new Date(b.at).toLocaleString('pt-BR')}  ${Math.max(1, Math.round(b.size / 1024))} KB`);
-        return lines.length ? { codigo: 0, texto: lines.join('\n') } : { codigo: 2, texto: 'Nenhuma cópia ainda. O MultBot faz uma por dia.' };
+        return lines.length ? { codigo: 0, texto: lines.join('\n') } : { codigo: 2, texto: 'Nenhuma cópia ainda. O Atendeu faz uma por dia.' };
     }
     if (command === 'restaurar') return { codigo: 0, texto: await restore(args[0]) };
 
@@ -273,13 +273,13 @@ async function main([name = 'ajuda', ...args]) {
         if (command === 'parar') fs.writeFileSync(STOPPED, '');
         if ((await state()) !== 'down') await request({ comando: 'parar' });
         for (let i = 0; i < 60 && (await state()) !== 'down'; i++) await sleep(250);
-        if (command === 'parar') return { codigo: 0, texto: 'MultBot parado. Para voltar: multbot iniciar' };
+        if (command === 'parar') return { codigo: 0, texto: 'Atendeu parado. Para voltar: multbot iniciar' };
     }
 
     const supervised = command === 'gancho' || command === 'plantao'; // rodam sozinhos: respeitam o "parar" do dono
     if (supervised && fs.existsSync(STOPPED)) return { codigo: 2, texto: 'O dono mandou parar.' };
     if (!supervised) fs.rmSync(STOPPED, { force: true });
-    if (supervised && args[0] === '--ensaio' && (await state()) === 'down') return { codigo: 2, texto: 'Ensaio: eu ligaria o MultBot.' };
+    if (supervised && args[0] === '--ensaio' && (await state()) === 'down') return { codigo: 2, texto: 'Ensaio: eu ligaria o Atendeu.' };
     await ensureRunning({ supervised });
     if (command === 'iniciar' || command === 'reiniciar') return request({ comando: 'status' });
 

@@ -451,7 +451,7 @@ function createOperations(bridge) {
             return { nome: `multbot-configuracao-${today()}.json`, conteudo: JSON.stringify(data, null, 2) };
         },
         async configuracaoImportar({ dados }) {
-            if (dados?.multbot !== 5 || typeof dados.config !== 'object') throw fail(400, 'Este arquivo não é uma configuração do MultBot 5.');
+            if (dados?.multbot !== 5 || typeof dados.config !== 'object') throw fail(400, 'Este arquivo não é uma configuração do Atendeu.');
             const filled = Object.fromEntries(Object.entries(dados.config).filter(([, value]) => value !== null));
             await own.configurar(filled);
             const known = await learningService.list(id());

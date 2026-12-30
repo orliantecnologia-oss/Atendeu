@@ -1,5 +1,5 @@
 /**
- * Prospecção de empresas: o Muse pesquisa contatos comerciais publicados, o dono aprova um a um e o MultBot
+ * Prospecção de empresas: o Muse pesquisa contatos comerciais publicados, o dono aprova um a um e o Atendeu
  * faz a primeira abordagem, uma única vez por empresa. O envio, as respostas e a saída por PARAR são os dos disparos.
  */
 const crypto = require('crypto');

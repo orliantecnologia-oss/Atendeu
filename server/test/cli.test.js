@@ -57,7 +57,7 @@ test('liga sozinho, faz o ciclo do Muse e respeita o parar', { timeout: 90000 },
 
     const status = await cli(['status']);
     assert.equal(status.code, 0, status.text);
-    assert.match(status.text, /MultBot 5\.[\s\S]*WhatsApp: não conectado/);
+    assert.match(status.text, /Atendeu 5\.[\s\S]*WhatsApp: não conectado/);
 
     assert.equal((await cli(['testar', 'Bom dia!'])).code, 0);
     const wake = await cli(['gancho']);

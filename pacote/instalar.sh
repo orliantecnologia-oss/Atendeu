@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala ou atualiza o MultBot: baixa o programa do repositório, na versão exata deste pacote, e deixa as telas prontas.
+# Instala ou atualiza o Atendeu: baixa o programa do repositório, na versão exata deste pacote, e deixa as telas prontas.
 # Não usa root, não abre portas e não mexe em ~/.multbot, onde ficam as conversas e a conexão.
 set -euo pipefail
 pacote="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,7 +13,7 @@ versao="$(valor versao)"; commit="$(valor commit)"; repositorio="$(valor reposit
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || falha "o arquivo VERSAO está danificado."
 for programa in node npm tar; do command -v "$programa" >/dev/null || falha "falta o programa $programa."; done
 node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=16)?0:1)' \
-  || falha "este Node ($(node -v)) é antigo. O MultBot precisa do 22.16 ou mais novo."
+  || falha "este Node ($(node -v)) é antigo. O Atendeu precisa do 22.16 ou mais novo."
 
 trabalho="$HOME/workspace"
 destino="$trabalho/multbot"
@@ -34,7 +34,7 @@ sair() {
 }
 trap sair EXIT
 
-echo "Baixando o MultBot $versao"
+echo "Baixando o Atendeu $versao"
 if ! { command -v git >/dev/null \
   && git clone --quiet --depth 1 --branch "v$versao" "$repositorio.git" "$novo" 2>/dev/null \
   && [ "$(git -C "$novo" rev-parse HEAD)" = "$commit" ]; }; then
@@ -103,6 +103,6 @@ echo "Conferindo"
 bash "$pacote/conferir.sh" || falha "a instalação não ficou completa. Faça o que está escrito acima."
 
 echo
-echo "MultBot instalado: versão $versao."
+echo "Atendeu instalado: versão $versao."
 [ -z "$copia" ] || echo "A versão anterior ficou em $copia"
 echo "Agora siga o INSTALAR.md do pacote, do passo 2 em diante."

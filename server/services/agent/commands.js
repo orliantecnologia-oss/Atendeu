@@ -112,7 +112,7 @@ function createCommands(bridge, operations) {
             const audience = config.audience === 'all' ? 'todos que escreverem' : config.authorized?.length ? config.authorized.map(formatPhone).join(', ') : 'ninguém ainda (use: multbot autorizar <números>)';
             const { gancho } = bridge.lastSeen;
             return [
-                `MultBot ${VERSION}, no ar há ${Math.round(process.uptime() / 60)} min`,
+                `Atendeu ${VERSION}, no ar há ${Math.round(process.uptime() / 60)} min`,
                 `WhatsApp: ${whatsapp}${!connection.isConnected && connection.lastError ? ` - ${connection.lastError}` : ''}`,
                 `Respostas: ${isOn(config) ? 'ligadas' : config.active ? `em pausa até ${describeMoment(config.pausedUntil)}` : 'desligadas'}, ${config.agentMode === 'approve' ? 'o dono aprova cada uma' : 'envio automático'}`,
                 `Responde a: ${audience}`,
@@ -146,7 +146,7 @@ function createCommands(bridge, operations) {
             if (!connection.qrCode) throw fail(504, connection.lastError || 'O WhatsApp não respondeu. Confira se esta máquina alcança web.whatsapp.com.');
             const file = path.join(DATA_DIR, 'qrcode.png');
             fs.writeFileSync(file, Buffer.from(connection.qrCode.split(',')[1], 'base64'), { mode: 0o600 });
-            return `QR Code pronto. Ele muda a cada poucos segundos: o melhor é o dono ler no painel, no Espaço "MultBot", que se atualiza sozinho.\nImagem deste momento: ${file}`;
+            return `QR Code pronto. Ele muda a cada poucos segundos: o melhor é o dono ler no painel, no Espaço "Atendeu", que se atualiza sozinho.\nImagem deste momento: ${file}`;
         },
         async desconectar() {
             await apply('desconectar');
@@ -258,7 +258,7 @@ function createCommands(bridge, operations) {
             }
             return bridge.hookIsAlive()
                 ? { codigo: EMPTY, texto: 'Plantão feito: ninguém esperando. Termine aqui, sem escrever nada ao dono.' }
-                : 'Plantão feito, mas o gancho do MultBot não está rodando. Ative-o de novo (AGENTS.md, "Gancho"). Se não conseguir, conte ao dono em uma frase.';
+                : 'Plantão feito, mas o gancho do Atendeu não está rodando. Ative-o de novo (AGENTS.md, "Gancho"). Se não conseguir, conte ao dono em uma frase.';
         },
         async ignorar([ref]) {
             await bridge.ignore(ref);

@@ -57,7 +57,7 @@ async function waitFor(check, timeout = 5000) {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Um MultBot inteiro com um WhatsApp de mentira. open() cria uma loja isolada; talk() faz o caminho completo:
+ * Um Atendeu inteiro com um WhatsApp de mentira. open() cria uma loja isolada; talk() faz o caminho completo:
  * a mensagem chega, o Muse lê e devolve o que o teste mandar.
  */
 async function createWorld() {

@@ -87,7 +87,7 @@ test('ao acordar: reconecta, avisa o dono, e quem esperou muito recebe desculpas
 
     await w.run('plantao', ['inicio']);
     assert.match((await w.run('status')).texto, /Plantão: última passagem/);
-    assert.match((await w.run('plantao', ['fim'])).texto, /gancho do MultBot não está rodando/);
+    assert.match((await w.run('plantao', ['fim'])).texto, /gancho do Atendeu não está rodando/);
     await w.run('gancho');
     assert.equal((await w.run('plantao', ['fim'])).codigo, 2);
 });

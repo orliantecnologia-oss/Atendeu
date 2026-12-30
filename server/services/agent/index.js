@@ -351,12 +351,12 @@ Se a geração falhar, não insista: responda por escrito. Não use outro servi�
         const parts = [];
         if (due.length) {
             parts.push(
-                `MultBot: ${due.length === 1 ? 'uma conversa do WhatsApp espera' : `${due.length} conversas do WhatsApp esperam`} resposta. ` +
+                `Atendeu: ${due.length === 1 ? 'uma conversa do WhatsApp espera' : `${due.length} conversas do WhatsApp esperam`} resposta. ` +
                     'Vá direto: rode "multbot proxima" e responda como ele mostrar. Depois de cada resposta, rode "multbot aguardar", que já traz a próxima mensagem, e pare quando ele disser que pode. Não conte ao dono cada resposta; só o que precisar dele.'
             );
         }
-        for (const r of requests) parts.push(`MultBot: ${setupService.notice(r.kind)} Rode "multbot pedido ${r.id}" e siga o que ele mostrar.`);
-        for (const c of campaigns) parts.push(`MultBot: o dono pediu que você prepare as mensagens de um disparo. Rode "multbot disparo pedido ${c.id}" e siga o que ele mostrar.`);
+        for (const r of requests) parts.push(`Atendeu: ${setupService.notice(r.kind)} Rode "multbot pedido ${r.id}" e siga o que ele mostrar.`);
+        for (const c of campaigns) parts.push(`Atendeu: o dono pediu que você prepare as mensagens de um disparo. Rode "multbot disparo pedido ${c.id}" e siga o que ele mostrar.`);
         if (this.notices.length) parts.push(`Conte ao dono: ${this.notices.join(' ')}`);
         if (!rehearsal) {
             await queue.markWoken(due, now);
@@ -414,7 +414,7 @@ Se a geração falhar, não insista: responda por escrito. Não use outro servi�
             `Gancho: ${gaps.length ? `a cada ${s(median(gaps))}, maior intervalo ${s(Math.max(...gaps))}` : 'ainda sem medida'}`,
             this.vigil.report().split('\n')[0]
         ];
-        if (!rows.length) return [...about, 'Nenhuma resposta medida ainda. Ela é contada desde que o MultBot ligou.'].join('\n');
+        if (!rows.length) return [...about, 'Nenhuma resposta medida ainda. Ela é contada desde que o Atendeu ligou.'].join('\n');
         const block = (title, list) => (list.length ? [`${title} (${list.length}), tempo típico e o maior:`, ...steps.map(([name, of]) => {
             const values = list.map(of).filter(Number.isFinite);
             return `  ${name}: ${s(median(values))} | ${values.length ? s(Math.max(...values)) : '-'}`;
