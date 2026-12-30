@@ -177,6 +177,7 @@ async function start() {
     await campaignService.recover();
     await bridge.recover();
     backupService.maintenance().catch((err) => console.error('[Manutenção]', err.message));
+    await bridge.tick(); // o relógio começa já: a máquina pode dormir logo depois de ligar
     const timers = startJobs(app);
     console.log(`MultBot ${config.VERSION} em http://${config.HOST}:${config.PORT}`);
 
