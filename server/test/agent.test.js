@@ -169,7 +169,7 @@ test('imagem vai com legenda, e a voz não repete o texto por escrito', async ()
     execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', path.join(files.OUTBOX, 'fala.wav')]);
     await receive(MARIA, 'manda a foto?');
     const first = (await next()).texto;
-    assert.doesNotMatch(first, /VOZ:/);
+    assert.match(first, /VOZ: responda por escrito/);
     assert.equal((await w.run('responder', [w.refOf(first)], 'Aqui está!', [{ file: 'foto.png' }])).codigo, 0);
     assert.ok(sock.sent.at(-1).image);
     assert.match(sock.sent.at(-1).caption, /Aqui está!/);
@@ -177,7 +177,7 @@ test('imagem vai com legenda, e a voz não repete o texto por escrito', async ()
     await w.op('configurar', { replyMode: 'audio', voice: { name: 'Voz A', style: 'calmo' } });
     await receive(MARIA, 'e de noite, tem como?');
     const second = (await next()).texto;
-    assert.match(second, /VOZ:.*"Voz A".*"calmo"/);
+    assert.match(second, /VOZ: o dono quer[\s\S]*VOZ FIXA: "Voz A"[\s\S]*"calmo"/);
     const sent = sock.sent.length;
     assert.equal((await w.run('responder', [w.refOf(second)], '', [{ file: 'fala.wav', voice: true }])).codigo, 1, 'voz exige o texto falado');
     const ok = await w.run('responder', [w.refOf(second)], 'Boa noite, tem sim.', [{ file: 'fala.wav', voice: true }]);
@@ -317,4 +317,39 @@ test('com o Muse aguardando, o gancho não acorda outro; se ele some, volta a av
     assert.equal((await w.run('gancho')).codigo, 2);
     assert.equal((await w.bridge.hook({ rehearsal: true }, Date.now() + 6000)).acordar, true);
     assert.equal((await w.run('proxima', ['--aguardando'])).codigo, 0, 'quem aguardava recebe a conversa');
+});
+
+test('a voz é sempre a escolhida: áudio com outra voz volta uma vez e depois sai por escrito', async () => {
+    // Um "tom de voz" com harmônicos, como a fala.
+    const speak = (name, hz) =>
+        execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `aevalsrc=0.3*sin(2*PI*${hz}*t)+0.2*sin(4*PI*${hz}*t)+0.1*sin(6*PI*${hz}*t):d=2`, path.join(files.OUTBOX, name)]);
+    speak('ela.wav', 210);
+    speak('ela-feliz.wav', 235);
+    speak('ele.wav', 115);
+    await w.run('vozes', [], 'Voz A | aguda | ela.wav | codigo-a\nVoz B | grave | ele.wav');
+    assert.equal((await w.run('vozes', ['codigo', 'Voz B', 'codigo-b'])).codigo, 0);
+    assert.equal((await w.run('vozes', ['codigo', 'Voz C', 'x'])).codigo, 1);
+    await w.run('vozes', [], 'Voz A | aguda\nVoz B | grave');
+    assert.match((await w.run('vozes')).texto, /Voz A \| aguda \| com amostra \| codigo-a\n.*Voz B \| grave \| com amostra \| codigo-b/, 'cadastrar de novo não perde o que já havia');
+
+    const loja = shop;
+    await w.op('configurar', { audience: 'all', replyMode: 'audio', agentMode: 'auto', voice: { name: 'Voz A', style: '' } });
+    const chat = w.newChat();
+    await w.receive(loja, chat, 'oi, pode falar?');
+    const prompt = (await next()).texto;
+    assert.match(prompt, /VOZ FIXA: "Voz A", código "codigo-a"/);
+    const ref = w.refOf(prompt);
+    const sent = sock.sent.length;
+    const wrong = await w.run('responder', [ref], 'Posso, sim.', [{ file: 'ele.wav', voice: true }]);
+    assert.equal(wrong.codigo, 3);
+    assert.match(wrong.texto, /outra voz.*codigo-a/);
+    assert.equal(sock.sent.length, sent);
+    assert.equal((await w.run('responder', [ref], 'Posso, sim.', [{ file: 'ela-feliz.wav', voice: true }])).codigo, 0);
+    assert.equal(sock.sent.at(-1).ptt, true);
+
+    await w.receive(loja, chat, 'e agora?');
+    const again = w.refOf((await next()).texto);
+    for (const codigo of [3, 0]) assert.equal((await w.run('responder', [again], 'Agora também.', [{ file: 'ele.wav', voice: true }])).codigo, codigo);
+    assert.match(sock.sent.at(-1).text, /Agora também/, 'a pessoa não fica sem resposta');
+    assert.equal((await w.run('enviar', [chat.split('@')[0]], 'Oi', [{ file: 'ele.wav', voice: true }])).codigo, 1);
 });

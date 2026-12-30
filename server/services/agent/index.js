@@ -12,6 +12,7 @@ const campaignService = require('../campaignService');
 const setupService = require('../setupService');
 const handler = require('../baileys/messageHandler');
 const files = require('./files');
+const voice = require('./voice');
 const pulse = require('../../utils/pulse');
 const { parseResponse } = require('../ai/commands');
 const { formatChat } = require('../../utils/phone');
@@ -36,6 +37,7 @@ class AgentBridge {
         this.sending = new Set();
         this.notices = []; // o que o Muse precisa contar ao dono
         this.watching = 0; // até quando há um Muse em "multbot aguardar"
+        this.offVoice = new Set(); // conversas em que o áudio já voltou uma vez por vir com outra voz
         this.bounced = new Set(); // conversas em que a resposta já voltou uma vez por causa de mensagem nova
         this.times = new Map(); // por onde passou o tempo de cada resposta; só na memória
         this.hooks = [];
@@ -181,16 +183,16 @@ Precisa do dono: multbot passar ${turn.ref} "motivo curto"`
 multbot responder ${turn.ref} --arquivo nome.jpg <<'FIM_${mark}' (imagem, vídeo, áudio ou documento; repita --arquivo para mais; o texto vira a legenda)`];
         const shelf = files.library();
         if (shelf.length) lines.push(`Biblioteca do dono, que pode ser enviada quando fizer sentido (use --arquivo "biblioteca/nome"): ${shelf.join(', ')}`);
-        const { name = '', style = '' } = config.voice || {};
         const heard = /\.ogg$/i.test(fresh.at(-1)?.media || '');
         const mode = config.replyMode || 'texto';
         const wants = mode === 'audio' || (mode === 'espelhar' && heard);
         if (wants || mode === 'misto') {
-            lines.push(`VOZ: ${wants ? 'o dono quer esta resposta em áudio' : 'o dono deixa você escolher entre texto e áudio; use áudio quando uma explicação soar melhor falada'}, com a sua própria voz${name ? `, a voz ${JSON.stringify(name)}` : ''}${style ? `, neste estilo: ${JSON.stringify(style)}` : ''}.
+            lines.push(`VOZ: ${wants ? 'o dono quer esta resposta em áudio' : 'o dono deixa você escolher entre texto e áudio; use áudio quando uma explicação soar melhor falada'}, com a voz do Muse.
+${voice.describe(config)}
 Fale curto, até uns 400 caracteres: quanto maior a fala, mais o contato espera. Gere o áudio com a ferramenta de voz do Muse, salve na pasta acima e envie com
 multbot responder ${turn.ref} --voz fala.mp3 <<'FIM_${mark}' (o texto da entrada é exatamente o que foi falado; ele não é enviado por escrito)
 Se a geração falhar, não insista: responda por escrito. Não use outro serviço de voz.`);
-        }
+        } else lines.push(`VOZ: responda por escrito. Se o contato pedir áudio e você mandar (--voz), vale o mesmo: ${voice.describe(config)}`);
         return lines.join('\n');
     }
 
@@ -220,6 +222,21 @@ Se a geração falhar, não insista: responda por escrito. Não use outro servi�
         if (MACHINE.test(response.text)) throw fail(400, 'Não enviei: a resposta cita comandos ou arquivos desta máquina. Escreva só o que o contato deve ler.');
         if (!response.text && !response.commands.length && !attachments.length) throw fail(400, 'A resposta não tem texto para enviar.');
         let media = await files.collect(attachments);
+        let note = '';
+        const spoken = media.find((item) => item.kind === 'voice');
+        if (spoken && (await voice.differs(config, spoken.file))) {
+            const { name, code } = voice.chosen(config);
+            if (!this.offVoice.has(turn.id)) {
+                this.offVoice.add(turn.id);
+                return {
+                    codigo: 3,
+                    texto: `Não enviei: este áudio saiu com outra voz. A voz fixa é ${JSON.stringify(name)}${code ? `, código ${JSON.stringify(code)}` : ''}. Gere de novo informando essa voz à ferramenta e envie para ${turn.ref}.`
+                };
+            }
+            media = media.filter((item) => item !== spoken);
+            note = ' Mandei por escrito, porque o áudio saiu com outra voz de novo.';
+            await notificationService.create(config.id, 'system', `Um áudio saiu com uma voz diferente de ${name} e foi trocado por texto. Se repetir, peça ao Muse para cadastrar a voz de novo, com o código e a amostra.`);
+        }
         const fresh = await queue.unanswered(turn.session_id, turn.chat_id);
         const question = fresh.map((m) => m.content).join('\n');
         this.mark(turn, 'escreveu');
@@ -245,7 +262,7 @@ Se a geração falhar, não insista: responda por escrito. Não use outro servi�
         }
         await this.send(turn, response, context, question, media);
         Object.assign(this.mark(turn, 'enviou'), { voz: media.some((m) => m.kind === 'voice') });
-        return { codigo: 0, texto: problems.length ? 'Enviei "vou confirmar" no lugar, e a pergunta ficou guardada para o dono responder.' : 'Enviada.' };
+        return { codigo: 0, texto: problems.length ? 'Enviei "vou confirmar" no lugar, e a pergunta ficou guardada para o dono responder.' : `Enviada.${note}` };
     }
 
     async send(turn, response, context, question, media = [], exact = false) {
@@ -275,6 +292,7 @@ Se a geração falhar, não insista: responda por escrito. Não use outro servi�
             this.sending.delete(turn.id);
         }
         this.bounced.delete(turn.id);
+        this.offVoice.delete(turn.id);
         await queue.close(sessionId, chatId, turn.message_id);
     }
 

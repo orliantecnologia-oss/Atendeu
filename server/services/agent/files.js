@@ -87,6 +87,17 @@ const convert = (args, output) =>
         );
     });
 
+/** O som cru do começo de um áudio (mono, 16 bits), para comparar vozes. */
+const samples = (file, rate, seconds) =>
+    new Promise((resolve, reject) => {
+        execFile(
+            ffmpegPath(),
+            ['-nostdin', '-loglevel', 'error', '-i', file, '-vn', '-t', String(seconds), '-af', 'lowpass=f=900', '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'],
+            { encoding: 'buffer', maxBuffer: 16 * MB, timeout: 30000, windowsHide: true },
+            (err, pcm) => (err ? reject(err) : resolve(pcm))
+        );
+    });
+
 /** Duração e desenho da onda de um áudio, como o WhatsApp mostra numa nota de voz. */
 const measure = (file) =>
     new Promise((resolve) => {
@@ -241,12 +252,13 @@ async function saveSample(given) {
         }
     );
 }
-const sampleUrl = (name) => `data:audio/mpeg;base64,${fs.readFileSync(path.join(VOICES, path.basename(name))).toString('base64')}`;
+const samplePath = (name) => path.join(VOICES, path.basename(name));
+const sampleUrl = (name) => `data:audio/mpeg;base64,${fs.readFileSync(samplePath(name)).toString('base64')}`;
 function pruneSamples(keep) {
     if (!fs.existsSync(VOICES)) return;
     for (const name of fs.readdirSync(VOICES)) if (!keep.includes(name)) fs.rmSync(path.join(VOICES, name), { force: true });
 }
 
 module.exports = {
-    OUTBOX, LIBRARY, TYPES, ensureFolders, check, prepare, collect, payload, describe, canCaption, library, receive, removeFromLibrary, clean, converter, saveSample, sampleUrl, pruneSamples
+    OUTBOX, LIBRARY, TYPES, ensureFolders, check, prepare, collect, payload, describe, canCaption, library, receive, removeFromLibrary, clean, converter, saveSample, samplePath, samples, sampleUrl, pruneSamples
 };

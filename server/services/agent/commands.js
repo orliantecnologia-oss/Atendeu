@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const files = require('./files');
+const voice = require('./voice');
 const crmService = require('../crmService');
 const chatService = require('../chatService');
 const campaignService = require('../campaignService');
@@ -56,7 +57,8 @@ CONFIGURAR (só a pedido do dono)
   negocio                     lê da entrada as informações do negócio; sem entrada, mostra as atuais
   ensinar "<pergunta>" "<resposta>"
   vozes                       lê da entrada as vozes que você consegue gerar, uma por linha:
-                              nome | descrição | arquivo de amostra (opcional)
+                              nome | descrição | arquivo de amostra | código exato da voz na ferramenta
+  vozes codigo "<nome>" "<código>"   guarda o código de uma voz que já está na lista
   vozes nenhuma "motivo"      avisa no painel que não dá para gerar voz
   testar "<mensagem>"         simula um contato, sem usar o WhatsApp
   conversas                   lista as conversas recentes
@@ -207,10 +209,23 @@ function createCommands(bridge, operations) {
                 files.pruneSamples([]);
                 return 'Avisei no painel que a voz não está disponível.';
             }
+            const current = bridge.main().config.voices || [];
+            if (/^c[oó]digo$/i.test(word || '')) {
+                const [name, ...code] = reason;
+                if (!current.some((v) => v.name === name) || !code.length) throw fail(400, `Use: multbot vozes codigo "nome" "código". Vozes na lista: ${current.map((v) => v.name).join(', ') || 'nenhuma'}`);
+                await save({ voices: current.map((v) => (v.name === name ? { ...v, code: code.join(' ').slice(0, 200) } : v)) });
+                return `Código da voz ${name} guardado.`;
+            }
             const rows = String(input || '').split('\n').map((l) => l.split('|').map((p) => p.trim())).filter(([name]) => name).slice(0, 40);
-            if (!rows.length) return (bridge.main().config.voices || []).map((v) => `${v.name}${v.about ? ` | ${v.about}` : ''}`).join('\n') || 'Nenhuma voz cadastrada.';
+            if (!rows.length) return current.map((v) => `${v.name === voice.chosen(bridge.main().config).name ? '* ' : ''}${v.name} | ${v.about || ''} | ${v.sample ? 'com amostra' : 'SEM AMOSTRA'} | ${v.code || 'SEM CÓDIGO'}`).join('\n') || 'Nenhuma voz cadastrada.';
             const voices = [];
-            for (const [name, about = '', sample] of rows) voices.push({ name: name.slice(0, 80), about: about.slice(0, 160), sample: sample ? await files.saveSample(sample) : null });
+            for (const [name, about = '', sample, code] of rows) {
+                const before = current.find((v) => v.name === name.slice(0, 80));
+                voices.push({
+                    name: name.slice(0, 80), about: about.slice(0, 160) || before?.about || '',
+                    sample: (sample && (await files.saveSample(sample))) || before?.sample || null, code: (code || before?.code || '').slice(0, 200)
+                });
+            }
             await save({ voices, voiceProblem: '' });
             files.pruneSamples(voices.map((v) => v.sample));
             return `${voices.length} vozes no painel. O dono escolhe em Muse > Voz e formato.`;
@@ -272,13 +287,14 @@ function createCommands(bridge, operations) {
         async enviar([number], input, attachments = []) {
             const text = String(input || '').trim();
             const media = await files.collect(attachments);
+            const spoken = media.find((item) => item.kind === 'voice');
+            if (spoken && (await voice.differs(bridge.main().config, spoken.file))) throw fail(400, `Não enviei: este áudio saiu com outra voz. ${voice.describe(bridge.main().config)} Se é uma gravação do dono, use --arquivo.`);
             if (!text && !media.length) throw fail(400, 'Envie o texto pela entrada.');
             const chat = await findChat(number);
             const chatId = chat.chatId || (await chatService.openChat(sessionId(), chat.phone, manager));
-            const voice = media.some((item) => item.kind === 'voice');
-            const captioned = !voice && media.length === 1 && files.canCaption(media[0]);
-            if (text && !voice && !captioned) await chatService.sendText(sessionId(), chatId, text, 'dono', manager);
-            for (const item of media) await chatService.sendFile(sessionId(), chatId, item, voice || captioned ? text : '', 'dono', manager);
+            const captioned = !spoken && media.length === 1 && files.canCaption(media[0]);
+            if (text && !spoken && !captioned) await chatService.sendText(sessionId(), chatId, text, 'dono', manager);
+            for (const item of media) await chatService.sendFile(sessionId(), chatId, item, spoken || captioned ? text : '', 'dono', manager);
             return `Enviada para ${formatChat(chatId)}.`;
         },
 
@@ -301,7 +317,7 @@ function createCommands(bridge, operations) {
                 return [
                     `Disparo: ${c.name}`, `Pedido do dono: ${c.request}`,
                     `Dados de cada contato: ${['{nome}', '{primeiro_nome}', '{telefone}', ...c.columns.map((k) => `{${k}}`)].join(' ')}`, '',
-                    `1. Grave os áudios ou imagens que ele pediu em ${files.OUTBOX} (ogg, mp3, m4a, jpg, png, mp4 ou pdf).`,
+                    `1. Grave os áudios ou imagens que ele pediu em ${files.OUTBOX} (ogg, mp3, m4a, jpg, png, mp4 ou pdf). Nos áudios falados: ${voice.describe(bridge.main().config)}`,
                     '2. Escreva as mensagens. Elas se alternam entre os contatos, na ordem.',
                     `3. Entregue assim (só o nome do arquivo, ou vazio):\nmultbot disparo mensagens ${id} <<'FIM'\n{"versoes":[{"texto":"Oi, {primeiro_nome}!","arquivo":""},{"texto":"","arquivo":"boas-vindas.ogg"}]}\nFIM`,
                     'A linha para responder PARAR entra sozinha. Não invente ofertas, preços nem prazos. Só o dono começa um disparo, no painel.'

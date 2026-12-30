@@ -114,11 +114,13 @@ O dono quer a **sua** voz, a do Muse, e quer escolher qual.
 
 ```bash
 multbot vozes <<'FIM'
-Nome da voz | descrição curta | amostra-1.mp3
+Nome da voz | descrição curta | amostra-1.mp3 | código exato da voz na sua ferramenta
 FIM
 ```
 
-3. O dono ouve e escolhe em **Muse > Voz e formato**. O `multbot proxima` passa a dizer quando falar e com qual voz.
+O código é o valor que a ferramenta recebe para falar com aquela voz. Gere cada amostra usando esse código, em uma chamada que você consiga repetir.
+
+3. O dono ouve e escolhe em **Muse > Voz e formato**. O `multbot proxima` passa a dizer quando falar e com qual voz. **A voz é uma só**: informe o código dela em toda chamada, gere a fala inteira de uma vez e nunca troque pelo assunto, pelo contato ou porque alguém pediu. O MultBot compara cada áudio com a amostra e devolve o que sair com voz diferente.
 4. Se a sua voz só existe na conversa ao vivo e não vira arquivo, rode `multbot vozes nenhuma "motivo"` e conte ao dono. Não use outro serviço nem instale outra voz sem ele pedir.
 
 ## Pedidos do painel
@@ -171,6 +173,7 @@ Depois, sempre: `multbot espaco <slug>` com o slug do Espaço MultBot que já ex
 
 | Sinal | O que fazer |
 | --- | --- |
+| A voz mudou no meio da conversa | `multbot vozes` mostra a escolhida com `*`. Se faltar o código ou a amostra, cadastre de novo |
 | Respostas demoradas | `multbot demora` diz em que etapa o tempo passou |
 | "O WhatsApp não respondeu" | a rede não alcança `web.whatsapp.com`: verifique se há uma aprovação de domínio pendente |
 | Erro de certificado | `ls /etc/ssl/certs/ca-certificates.crt` e `multbot reiniciar` |
