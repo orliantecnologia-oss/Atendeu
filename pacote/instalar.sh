@@ -24,10 +24,10 @@ rm -rf "$novo"
 trap 'rm -rf "$novo"' EXIT
 
 echo "Baixando o MultBot $versao"
-if command -v git >/dev/null && git clone --quiet --depth 1 --branch "v$versao" "$repositorio.git" "$novo" 2>/dev/null; then
-  [ "$(git -C "$novo" rev-parse HEAD)" = "$commit" ] || falha "o programa baixado não é o deste pacote. Nada foi instalado. Conte ao dono."
-else
-  # O endereço traz o código da versão exata.
+if ! { command -v git >/dev/null \
+  && git clone --quiet --depth 1 --branch "v$versao" "$repositorio.git" "$novo" 2>/dev/null \
+  && [ "$(git -C "$novo" rev-parse HEAD)" = "$commit" ]; }; then
+  # Sem git, ou se a etiqueta mudou de lugar: este endereço traz o código da versão exata do pacote, e nenhum outro.
   rm -rf "$novo"; mkdir -p "$novo"
   node -e '
     fetch(process.argv[1]).then(async (r) => {
