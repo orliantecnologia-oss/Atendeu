@@ -65,7 +65,17 @@ O instalador já deixou o script em `~/hooks/scripts/multbot.sh`. Ele não gasta
 
 Ao ser acordado pelo gancho, faça só o que está em "Atender" e "Pedidos do painel".
 
-Uma máquina parada pode ser suspensa, e então nem o gancho roda. Pergunte ao dono se ele quer uma tarefa agendada que acorde a máquina, e de quanto em quanto tempo (sugestão: 30 minutos, das 8h às 22h). Explique que cada execução gasta um pouco da cota dele. A tarefa é: "Rode `multbot gancho`. Se ele disser que há conversas, atenda como em ~/workspace/multbot/AGENTS.md. Se não, termine sem avisar." Ela também mantém no horário os disparos, os lembretes e o resumo do dia.
+#### Plantão, para a máquina não dormir
+
+A plataforma suspende a sua máquina quando ninguém usa o Muse por alguns minutos, por exemplo com o celular do dono desligado. Aí o gancho dorme junto e ninguém é atendido. Quem evita isso é uma **tarefa agendada da plataforma** (não um gancho, nem um laço dentro da máquina):
+
+1. Crie uma tarefa agendada chamada "Plantão do MultBot", a cada 5 minutos, o dia todo. Se puder, em uma conversa só dela e sem notificar o dono: a conversa longa faria cada passagem gastar mais.
+2. O texto da tarefa é: "Rode `~/.local/bin/multbot plantao` e espere ele terminar. Se ele mostrar uma conversa, atenda como ele explica e siga com `multbot aguardar` até a saída dizer que pode parar. Se disser para terminar, termine sem escrever nada."
+3. Só uma tarefa dessas. Se já existir uma que roda `multbot gancho`, troque o texto e o intervalo dela.
+4. Cada passagem gasta um pouco da cota. Depois de uma hora, veja quanto gastou e diga ao dono quanto dá por dia. Se for demais, ofereça só o horário de atendimento ou um intervalo de 8 minutos.
+5. `multbot sono` mostra se a máquina dormiu e o que fazer. Confira uma hora depois de criar, e sempre que o dono disser que ficou sem resposta.
+
+O plantão também mantém no horário os disparos, os lembretes e o resumo do dia.
 
 ### 4. Testar e entregar
 
@@ -155,6 +165,7 @@ O dono cria e envia disparos no painel. Você só escreve as mensagens quando el
 | "Mude o seu jeito de responder" | a tela **Muse** do painel, ou `multbot persona` com o texto pela entrada |
 | "Guarde este arquivo para enviar" | copie para `~/workspace/multbot-envios/biblioteca` |
 | "Mande esta foto para a Ana" | `multbot enviar <número> --arquivo <nome>`, com a legenda pela entrada |
+| "Confira o plantão" | `multbot sono`, e faça o que ele disser |
 | "Como foi o dia?" | `multbot resumo` |
 | "Restaure a cópia do dia tal" | `multbot copias` para ver, `multbot restaurar AAAA-MM-DD` depois de ele confirmar o dia |
 | "Desligue tudo" | `multbot parar` (o gancho não religa) |
@@ -174,6 +185,7 @@ Depois, sempre: `multbot espaco <slug>` com o slug do Espaço MultBot que já ex
 | Sinal | O que fazer |
 | --- | --- |
 | A voz mudou no meio da conversa | `multbot vozes` mostra a escolhida com `*`. Se faltar o código ou a amostra, cadastre de novo |
+| Ninguém é atendido por um tempo, ou o Muse "some" | `multbot sono` mostra as paradas da máquina e o que fazer |
 | Respostas demoradas | `multbot demora` diz em que etapa o tempo passou |
 | "O WhatsApp não respondeu" | a rede não alcança `web.whatsapp.com`: verifique se há uma aprovação de domínio pendente |
 | Erro de certificado | `ls /etc/ssl/certs/ca-certificates.crt` e `multbot reiniciar` |

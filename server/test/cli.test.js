@@ -72,7 +72,7 @@ test('liga sozinho, faz o ciclo do Muse e respeita o parar', { timeout: 90000 },
     assert.equal((await cli(['inexistente'])).code, 1);
 
     await cli(['testar', 'Manda o cardápio?']);
-    const second = (await cli(['proxima'])).text.match(/CONVERSA (\S+)/)[1];
+    const second = (await cli(['plantao'])).text.match(/CONVERSA (\S+)/)[1];
     const secret = await cli(['responder', second, '--arquivo', path.join(dir, '.chave_local')], 'Segue!');
     assert.equal(secret.code, 1, 'arquivo fora da pasta de envios não sai');
     fs.writeFileSync(path.join(dir, 'envios', 'cardapio.pdf'), 'pdf');
@@ -84,6 +84,13 @@ test('liga sozinho, faz o ciclo do Muse e respeita o parar', { timeout: 90000 },
     assert.match((await cli(['disparo', 'listar'])).text, /Nenhum disparo/);
     assert.equal((await cli(['pedido'])).code, 2);
     assert.match((await cli(['resumo'])).text, /Resumo de hoje/);
+    assert.match((await cli(['sono'])).text, /nenhuma vez[\s\S]*Plantão: última passagem/);
+
+    await cli(['parar']);
+    const stopped = await cli(['plantao']);
+    assert.equal(stopped.code, 2);
+    assert.match(stopped.text, /mandou parar/);
+    assert.equal((await cli(['iniciar'])).code, 0);
 });
 
 test('a porta só atende quem tem a chave, e a do Espaço não abre a linha de comando', { timeout: 60000 }, async () => {

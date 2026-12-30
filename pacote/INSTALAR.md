@@ -45,7 +45,7 @@ O script já está em `~/hooks/scripts/multbot.sh`. Registre-o como gancho a cad
 
 Rode o ensaio (o esperado é "nada esperando") e ative. É ele que acorda você quando chega mensagem, sem gastar cota enquanto espera.
 
-Pergunte ao dono se ele quer também a tarefa agendada que acorda a máquina quando ela dorme, como está no AGENTS.md. Diga que cada execução gasta um pouco da cota.
+Crie também a tarefa agendada "Plantão do MultBot", a cada 5 minutos, como está em "Plantão" no AGENTS.md. Sem ela, a máquina dorme quando o dono fecha o aplicativo, e ninguém é atendido. O dono já autorizou se escreveu isso no pedido; se não escreveu, explique que cada passagem gasta um pouco da cota e peça o OK.
 
 ## 4. Teste e entrega
 
@@ -62,6 +62,6 @@ Conversas, ajustes e a conexão do WhatsApp ficam em `~/.multbot` e continuam.
 1. Se `~/workspace/multbot` tiver mudanças feitas por você ou pelo dono, conte quais são antes de seguir. Esta versão as substitui; a pasta antiga fica guardada em `~/workspace/multbot-copias`.
 2. Descompacte o pacote novo em uma pasta vazia e rode o `instalar.sh` dele. Se algo falhar, ele volta sozinho para a versão anterior: conte a mensagem ao dono.
 3. Use o Espaço MultBot que já existe: `~/.local/bin/multbot espaco <slug>`, com `--embutir` se a chave já estava guardada no servidor dele. Compile, audite e publique. As telas antigas dentro dele que não vieram deste pacote podem sair. Não crie outro Espaço.
-4. Não crie outro gancho. Confira que o que existe está ativo, a cada 5 segundos, e que entrega na conversa "Atendimento WhatsApp", como no passo 3.
+4. Não crie outro gancho. Confira que o que existe está ativo, a cada 5 segundos, e que entrega na conversa "Atendimento WhatsApp", como no passo 3. Confira também a tarefa "Plantão do MultBot": se não existir, crie; se houver uma que roda `multbot gancho`, troque por ela.
 5. Faça os passos 5 e 6 de "Painel" e confirme que `multbot status` diz que o WhatsApp está conectado.
 6. Diga ao dono a versão que ficou.

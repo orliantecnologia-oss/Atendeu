@@ -149,7 +149,6 @@ function startJobs({ sessionManager: manager, bridge }) {
             wasOn = on;
         }]
     ];
-    let lastTick = Date.now();
     return [
         every(JOBS_MS, 'Tarefas', async () => {
             for (const [name, run] of jobs) await Promise.resolve(run()).catch((err) => console.error(`[${name}]`, err.message));
@@ -157,13 +156,7 @@ function startJobs({ sessionManager: manager, bridge }) {
         every(5000, 'Webhook', () => webhookDispatcher.process()),
         every(CAMPAIGN_MS, 'Disparo', () => campaignService.tick(manager)),
         every(3600000, 'Manutenção', () => backupService.maintenance()),
-        // Máquina suspensa: o relógio pula e a conexão com o WhatsApp morre sem avisar.
-        setInterval(() => {
-            const gap = Date.now() - lastTick;
-            lastTick = Date.now();
-            if (gap > 30000) bridge.sleeps = [...bridge.sleeps, gap].slice(-50);
-            if (gap > 30000) for (const { connection } of manager.sessions.values()) connection.reconnect('a máquina esteve suspensa');
-        }, 5000)
+        every(5000, 'Vigília', () => bridge.tick())
     ];
 }
 
@@ -192,6 +185,7 @@ async function start() {
         if (closing) return;
         closing = true;
         timers.forEach(clearInterval);
+        bridge.vigil.close();
         state.ready = false;
         sessionManager.stopAll();
         // A porta só fecha depois do banco: para quem espera do lado de fora, porta fechada quer dizer banco livre.

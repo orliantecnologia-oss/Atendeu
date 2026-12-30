@@ -32,6 +32,17 @@ FIM
 codigo=0; multbot proxima || codigo=$?
 [ "$codigo" -eq 2 ]
 
+# A máquina dorme (o programa congela) e volta: fica anotado, e o plantão atende quem esperava.
+kill -STOP "$(pgrep -f 'server/index.js')"; sleep 40; kill -CONT "$(pgrep -f 'server/index.js')"; sleep 6
+multbot sono | tee /dev/stderr | grep "24 h: 1 vez"
+"$gancho" >/dev/null
+codigo=0; plantao="$(multbot plantao 1)" || codigo=$?
+[ "$codigo" -eq 0 ] || [ "$codigo" -eq 2 ]
+grep "Plantão feito" <<<"$plantao"
+multbot testar "Tem alguém aí?"
+ref="$(multbot plantao | sed -n 's/^CONVERSA \([^ ]*\).*/\1/p')"
+multbot responder "$ref" <<<"Tem, sim." | grep Enviada
+
 # Caiu sozinho: o gancho religa. O dono parou: não religa.
 kill "$(pgrep -f 'server/index.js')"; sleep 2
 "$gancho" | grep "^SILENCIO"

@@ -26,6 +26,8 @@ const HELP = `Uso: multbot <comando>
 ATENDER
   proxima                     mostra a próxima conversa e como responder
   aguardar [minutos]          espera chegar uma conversa e a mostra (padrão: 2)
+  plantao [minutos]           para a tarefa agendada: mantém a máquina ocupada e atende quem chegar (padrão: 2)
+  sono                        quando a máquina ficou parada e se o plantão está passando
   demora                      em que etapa o tempo passou nas últimas respostas
   responder <código>          envia a resposta lida da entrada (<<'FIM' ... FIM)
   responder <código> --voz fala.mp3        em áudio de voz; a entrada traz o texto falado
@@ -116,6 +118,7 @@ function createCommands(bridge, operations) {
                 `Responde a: ${audience}`,
                 `Esperando resposta: ${items.filter((q) => q.rascunho === null && !q.parado).length} | rascunhos para aprovar: ${items.filter((q) => q.rascunho !== null).length}`,
                 `Gancho do Muse: ${gancho ? `ativo, última verificação ${ago(gancho)}` : 'ainda não rodou'}`,
+                bridge.vigil.report().split('\n')[1],
                 `Formato: ${FORMATS[config.replyMode] || FORMATS.texto}${config.voice?.name ? ` (voz ${config.voice.name})` : ''}`,
                 `Pasta para enviar arquivos: ${files.OUTBOX}`,
                 `Dados: ${DATA_DIR}`
@@ -246,6 +249,17 @@ function createCommands(bridge, operations) {
             return result;
         },
         demora: async () => bridge.delays(),
+        sono: async () => bridge.vigil.report(),
+        /** "inicio" e "fim" vêm da linha de comando, que entre os dois fica esperando mensagens. */
+        async plantao([step]) {
+            if (step !== 'fim') {
+                bridge.vigil.round();
+                return 'Plantão anotado.';
+            }
+            return bridge.hookIsAlive()
+                ? { codigo: EMPTY, texto: 'Plantão feito: ninguém esperando. Termine aqui, sem escrever nada ao dono.' }
+                : 'Plantão feito, mas o gancho do MultBot não está rodando. Ative-o de novo (AGENTS.md, "Gancho"). Se não conseguir, conte ao dono em uma frase.';
+        },
         async ignorar([ref]) {
             await bridge.ignore(ref);
             return 'Certo, sem resposta.';

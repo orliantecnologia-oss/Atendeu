@@ -276,18 +276,21 @@ async function main([name = 'ajuda', ...args]) {
         if (command === 'parar') return { codigo: 0, texto: 'MultBot parado. Para voltar: multbot iniciar' };
     }
 
-    const supervised = command === 'gancho';
+    const supervised = command === 'gancho' || command === 'plantao'; // rodam sozinhos: respeitam o "parar" do dono
     if (supervised && fs.existsSync(STOPPED)) return { codigo: 2, texto: 'O dono mandou parar.' };
     if (!supervised) fs.rmSync(STOPPED, { force: true });
     if (supervised && args[0] === '--ensaio' && (await state()) === 'down') return { codigo: 2, texto: 'Ensaio: eu ligaria o MultBot.' };
     await ensureRunning({ supervised });
     if (command === 'iniciar' || command === 'reiniciar') return request({ comando: 'status' });
 
-    if (command === 'aguardar') {
+    if (command === 'aguardar' || command === 'plantao') {
+        const duty = command === 'plantao';
+        if (duty) await request({ comando: 'plantao', args: ['inicio'] });
         const until = Date.now() + Math.min(Math.max(Number(args[0]) || 2, 1), 30) * 60000;
         for (;;) {
             const result = await request({ comando: 'proxima', args: Date.now() > until ? [] : ['--aguardando'] });
-            if (result.codigo !== 2 || Date.now() > until) return result;
+            if (result.codigo !== 2) return result;
+            if (Date.now() > until) return duty ? request({ comando: 'plantao', args: ['fim'] }) : result;
             await sleep(1000);
         }
     }

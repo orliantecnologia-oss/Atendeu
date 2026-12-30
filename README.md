@@ -18,6 +18,7 @@ Este repositório tem o programa que roda na máquina do Muse. As telas do paine
 
 1. O programa se conecta ao WhatsApp como um aparelho vinculado, por QR Code.
 2. Um gancho confere a cada poucos segundos se há algo esperando e só então acorda o Muse. Esperar não gasta cota.
+   Uma tarefa agendada, o plantão, evita que a máquina durma quando ninguém usa o Muse.
 3. O Muse lê a conversa e responde pela linha de comando `multbot`.
 4. O dono acompanha tudo no Espaço MultBot, dentro do Muse.
 
