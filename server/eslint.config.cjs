@@ -16,7 +16,7 @@ module.exports = [
     pluginJs.configs.recommended,
     {
         rules: {
-            'no-unused-vars': 'warn',
+            'no-unused-vars': ['warn', { varsIgnorePattern: '^_', argsIgnorePattern: '^_' }],
             'no-undef': 'warn'
         }
     },

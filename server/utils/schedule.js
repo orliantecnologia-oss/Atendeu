@@ -27,6 +27,9 @@ function shift(hours, now, dayOffset) {
     return { start: at(now, dayOffset, rule.start), end: at(now, dayOffset + (rule.end <= rule.start ? 1 : 0), rule.end) };
 }
 
+/** O dono deixou o Muse respondendo? Uma pausa com hora para acabar vale até essa hora. */
+const isOn = (config, now = Date.now()) => !!config?.active && !(config.pausedUntil > now);
+
 function isOpen(hours, now = new Date()) {
     if (!hours?.enabled) return true;
     return [-1, 0].some((offset) => {
@@ -98,19 +101,38 @@ const checkTime = (value) => {
     return value;
 };
 
+const clip = (value, max) => String(value ?? '').trim().slice(0, max);
+const between = (value, min, max, fallback) => Math.min(Math.max(Number.isFinite(Number(value)) && value !== '' && value !== null ? Number(value) : fallback, min), max);
+// Tamanho máximo de cada texto livre da configuração.
+const TEXTS = {
+    name: 80, ownerName: 80, businessName: 80, businessKind: 40, signature: 60, systemPrompt: 12000, knowledgeText: 12000,
+    objective: 1000, restrictions: 2000, tone: 300, efipay_pix_key: 100, pixName: 60, webhookUrl: 500, apiExternalKey: 200, voiceProblem: 300
+};
+const ONE_OF = {
+    audience: ['list', 'all'], agentMode: ['auto', 'approve'], replyMode: ['texto', 'audio', 'misto', 'espelhar'],
+    length: ['', 'curta', 'media', 'completa'], emojis: ['', 'nunca', 'poucos', 'livre']
+};
+const FLAGS = ['active', 'allowGroups', 'catalogEnabled', 'schedulingEnabled', 'webhookEnabled', 'crmActive', 'setupDone'];
+
 /** Confere e enxuga os ajustes antes de gravar na sessão. Só mexe nos campos presentes. */
 function normalizeSettings(changes) {
     const next = { ...changes };
-    if (next.authorized !== undefined) next.authorized = parsePhones(next.authorized);
-    if (next.audience !== undefined) next.audience = next.audience === 'all' ? 'all' : 'list';
-    if (next.agentMode !== undefined) next.agentMode = next.agentMode === 'approve' ? 'approve' : 'auto';
-    if (next.provider !== undefined) next.provider = next.provider === 'openrouter' ? 'openrouter' : 'agent';
+    for (const [key, max] of Object.entries(TEXTS)) if (next[key] !== undefined) next[key] = clip(next[key], max);
+    for (const [key, options] of Object.entries(ONE_OF)) if (next[key] !== undefined && !options.includes(next[key])) next[key] = options[0];
+    for (const key of FLAGS) if (next[key] !== undefined) next[key] = !!next[key];
+    for (const key of ['authorized', 'blocked']) if (next[key] !== undefined) next[key] = parsePhones(next[key]);
+    if (next.active !== undefined && next.pausedUntil === undefined) next.pausedUntil = null; // ligar ou desligar encerra a pausa
+    if (next.pausedUntil) next.pausedUntil = Number(next.pausedUntil) > Date.now() ? Math.min(Number(next.pausedUntil), Date.now() + 30 * DAY) : null;
+    if (next.brandColor !== undefined) next.brandColor = between(Math.round(next.brandColor), 0, 5, 0);
+    if (next.serviceMinutes !== undefined) next.serviceMinutes = between(Math.round(next.serviceMinutes), 5, 480, 60);
+    if (next.manualPauseHours !== undefined) next.manualPauseHours = between(next.manualPauseHours, 0, 720, 2);
+    if (next.voice !== undefined) next.voice = { name: clip(next.voice?.name, 80), style: clip(next.voice?.style, 300) };
     if (next.hours !== undefined) {
         const h = next.hours || {};
         next.hours = {
             enabled: !!h.enabled,
             mode: h.mode === 'message' ? 'message' : 'ai',
-            message: String(h.message || '').slice(0, 1000),
+            message: clip(h.message, 1000),
             days: Array.from({ length: 7 }, (_, i) => {
                 const d = h.days?.[i] || {};
                 return { open: !!d.open, start: checkTime(d.start || '08:00'), end: checkTime(d.end || '18:00') };
@@ -130,9 +152,26 @@ function normalizeSettings(changes) {
         };
         if (next.pacing.end <= next.pacing.start) throw invalid('O fim da janela de envio precisa ser depois do início.');
     }
-    if (next.aiBudgetUsd !== undefined) next.aiBudgetUsd = Math.min(Math.max(Number(next.aiBudgetUsd) || 0, 0), 100000);
+    if (next.reminders !== undefined) {
+        const r = next.reminders || {};
+        next.reminders = { enabled: !!r.enabled, hours: between(r.hours, 1, 72, 24), text: clip(r.text, 1000) };
+        if (next.reminders.enabled && !next.reminders.text) throw invalid('Escreva o texto do lembrete.');
+    }
+    if (next.rating !== undefined) {
+        const r = next.rating || {};
+        next.rating = { enabled: !!r.enabled, hours: between(r.hours, 1, 48, 3), text: clip(r.text, 600) };
+        if (next.rating.enabled && !next.rating.text) throw invalid('Escreva a pergunta da nota.');
+    }
+    if (next.summary !== undefined) {
+        const r = next.summary || {};
+        next.summary = { enabled: !!r.enabled, time: checkTime(r.time || '19:00'), last: clip(r.last, 10) };
+    }
+    if (next.tagColors !== undefined) {
+        const entries = Object.entries(next.tagColors || {}).slice(0, 200).map(([tag, color]) => [clip(tag, 40), between(Math.round(color), 0, 7, 0)]);
+        next.tagColors = Object.fromEntries(entries.filter(([tag]) => tag));
+    }
     if (next.guardrails !== undefined) next.guardrails = next.guardrails !== false;
     return next;
 }
 
-module.exports = { isOpen, nextOpening, describeMoment, describeHours, warmupCap, dailyCap, canSend, normalizeSettings };
+module.exports = { isOn, isOpen, nextOpening, describeMoment, describeHours, warmupCap, dailyCap, canSend, normalizeSettings };

@@ -42,6 +42,12 @@ sleep 1; ! pgrep -f 'server/index.js'
 
 mkdir -p "$HOME/workspace/ts-spaces/multbot-ab12"
 echo '{"slug":"multbot-ab12"}' > "$HOME/workspace/ts-spaces/multbot-ab12/space.json"
+# As telas vêm no pacote do produto; aqui bastam arquivos no mesmo lugar.
+telas="$HOME/workspace/multbot-painel/espaco"
+mkdir -p "$telas/client/src" "$telas/server/src"
+echo 'export default 1;' > "$telas/client/src/App.tsx"
+echo 'export const Actions = 1;' > "$telas/server/src/actions.ts"
+printf 'const ARQUIVO_DA_CHAVE = "";\nconst CHAVE_EMBUTIDA = "";\n' > "$telas/server/src/privileged.ts"
 multbot espaco multbot-ab12
 test -f "$HOME/workspace/ts-spaces/multbot-ab12/server/src/actions.ts"
 test -s "$HOME/workspace/multbot-painel/chave"
@@ -53,6 +59,16 @@ multbot testar "Me responde em áudio?"
 ref="$(multbot proxima | sed -n 's/^CONVERSA \([^ ]*\).*/\1/p')"
 multbot responder "$ref" --voz "$envios/fala.wav" <<<"Claro, falo sim." | grep Enviada
 find "$HOME/.multbot/midia" -name 'envio-*.ogg' | grep -q . || { echo "voz não convertida"; exit 1; }
+
+# Cópia de segurança: guarda, muda, volta.
+dia="$(date +%F)"
+multbot negocio <<<"Texto de antes."
+multbot parar
+mkdir -p "$HOME/.multbot/backups"
+cp "$HOME/.multbot/database.sqlite" "$HOME/.multbot/backups/multbot-$dia.sqlite"
+multbot negocio <<<"Texto de depois."
+multbot restaurar "$dia"
+multbot negocio </dev/null | grep "Texto de antes"
 
 # Os endereços do WhatsApp respondem de verdade e geram um QR Code.
 multbot conectar | grep "QR Code pronto"

@@ -1,149 +1,51 @@
 const db = require('../db/database');
 const chatHistory = require('./storage/chatHistory');
+const crmService = require('./crmService');
+const { formatPhone } = require('../utils/phone');
 
+/** Envio direto, fora da fila do Muse: o que o dono escreve, sequências, automações, lembretes e mensagens agendadas. */
 class ChatService {
-    /**
-     * Get list of chats where Bot has interacted or is paused.
-     * @param {string} sessionId
-     */
-    async getBotActiveChats(sessionId) {
-        try {
-            // Select chats that have at least one message from 'assistant' OR are paused in leads
-            const sql = `
-                SELECT 
-                    l.chat_id, 
-                    l.name, 
-                    l.profile_pic_url, 
-                    l.bot_paused,
-                    l.last_update,
-                    (SELECT content FROM messages m WHERE m.session_id = l.session_id AND m.chat_id = l.chat_id ORDER BY timestamp DESC LIMIT 1) as last_message,
-                    (SELECT timestamp FROM messages m WHERE m.session_id = l.session_id AND m.chat_id = l.chat_id ORDER BY timestamp DESC LIMIT 1) as last_message_time
-                FROM leads l
-                WHERE l.session_id = ?
-                AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = l.session_id AND m.chat_id = l.chat_id)
-                ORDER BY last_message_time DESC
-            `;
-
-            return await db.all(sql, [sessionId]);
-        } catch (error) {
-            console.error('[ChatService] Error getting bot chats:', error);
-            throw error;
-        }
+    socket(sessionId, sessionManager) {
+        const connection = sessionManager.getSession(sessionId)?.connection;
+        const sock = connection?.isConnected && connection.getSocket();
+        if (!sock) throw Object.assign(new Error('O WhatsApp está desconectado.'), { status: 503 });
+        return sock;
     }
 
-    /**
-     * Toggle the paused status of the bot for a specific chat.
-     * @param {string} chatId
-     * @param {boolean} paused
-     */
-    async toggleBotPause(sessionId, chatId, paused) {
-        try {
-            await require('./crmService').setBotPaused(sessionId, chatId, !!paused);
-            return { success: true, chatId, paused };
-        } catch (error) {
-            console.error('[ChatService] Error toggling bot:', error);
-            throw error;
-        }
+    /** Endereço de um número que ainda não tem conversa, conferido com o WhatsApp. */
+    async openChat(sessionId, phone, sessionManager, name = '') {
+        const [found] = (await this.socket(sessionId, sessionManager).onWhatsApp(`${phone}@s.whatsapp.net`)) || [];
+        if (!found?.exists) throw Object.assign(new Error(`${formatPhone(phone)} não tem WhatsApp.`), { status: 404 });
+        const chatId = found.jid?.endsWith('@s.whatsapp.net') ? found.jid : `${phone}@s.whatsapp.net`;
+        await crmService.ensureContact(sessionId, chatId, name || phone); // entra no funil quando a pessoa responder
+        return chatId;
     }
 
-    /**
-     * Get messages for a specific chat.
-     * @param {string} chatId
-     * @param {number} limit
-     */
-    async getChatMessages(sessionId, chatId, limit = 100) {
-        try {
-            const rows = await db.all(
-                'SELECT id, role, content, timestamp FROM messages WHERE session_id = ? AND chat_id = ? ORDER BY timestamp DESC, id DESC LIMIT ?',
-                [sessionId, chatId, limit]
-            );
-            return rows.reverse();
-        } catch (error) {
-            console.error('[ChatService] Error getting messages:', error);
-            throw error;
-        }
+    /** source: marca o que não é conversa, como a pergunta da nota. */
+    async sendText(sessionId, chatId, text, author, sessionManager, { source = null } = {}) {
+        const sent = await this.socket(sessionId, sessionManager).sendMessage(chatId, { text });
+        return chatHistory.addMessage(sessionId, chatId, 'assistant', text, { author, source, waId: sent?.key?.id });
     }
-    /**
-     * Send a message (Text, Media, Audio) via Baileys
-     * @param {string} sessionId
-     * @param {string} chatId
-     * @param {any} content - Text string or Media Object/Buffer
-     * @param {string} type - 'text', 'image', 'video', 'audio', 'document'
-     * @param {Object} options - { caption, ptt, fileName, mimetype }
-     * @param {Object} sessionManager - Instance injected from index.js
-     */
-    async sendMessage(sessionId, chatId, content, type = 'text', options = {}, sessionManager) {
-        try {
-            const session = sessionManager.getSession(sessionId);
-            if (!session || !session.connection || !session.connection.isConnected) {
-                throw Object.assign(new Error('Sessão desconectada ou inválida.'), { status: 409 });
-            }
 
-            const sock = session.connection.getSocket();
-            if (!sock) throw new Error('Socket não inicializado.');
+    /** item: arquivo já conferido e convertido por agent/files. */
+    async sendFile(sessionId, chatId, item, caption, author, sessionManager) {
+        const files = require('./agent/files');
+        const sent = await this.socket(sessionId, sessionManager).sendMessage(chatId, files.payload(item, caption));
+        return chatHistory.addMessage(sessionId, chatId, 'assistant', files.describe(item, caption), {
+            author, waId: sent?.key?.id, media: item.file, waveform: item.waveform, seconds: item.seconds
+        });
+    }
 
-            let payload = {};
-            let storedContent = '';
-
-            switch (type) {
-                case 'text':
-                    payload = { text: content };
-                    storedContent = content;
-                    break;
-
-                case 'image':
-                    payload = {
-                        image: typeof content === 'string' ? { url: content } : content,
-                        caption: options.caption
-                    };
-                    storedContent = options.caption ? `[Imagem] ${options.caption}` : '[Imagem]';
-                    break;
-
-                case 'video':
-                    payload = {
-                        video: typeof content === 'string' ? { url: content } : content,
-                        caption: options.caption,
-                        gifPlayback: options.gifPlayback
-                    };
-                    storedContent = options.caption ? `[Vídeo] ${options.caption}` : '[Vídeo]';
-                    break;
-
-                case 'audio':
-                    payload = {
-                        audio: typeof content === 'string' ? { url: content } : content,
-                        mimetype: options.ptt ? 'audio/mp4' : options.mimetype || 'audio/mp4',
-                        ptt: options.ptt || false
-                    };
-                    storedContent = options.ptt ? '[Áudio Gravado]' : '[Áudio/Música]';
-                    break;
-
-                case 'document':
-                    payload = {
-                        document: typeof content === 'string' ? { url: content } : content,
-                        mimetype: options.mimetype || 'application/octet-stream',
-                        fileName: options.fileName || 'arquivo',
-                        caption: options.caption
-                    };
-                    storedContent = `[Arquivo] ${options.fileName || 'Documento'}`;
-                    break;
-
-                default:
-                    throw new Error('Tipo de mensagem desconhecido.');
-            }
-
-            // Send via Baileys
-            const sentMsg = await sock.sendMessage(chatId, payload);
-
-            // Persist to Database (History)
-            // We save it as 'assistant' but maybe we should use 'system' or strict 'assistant'
-            // Using 'assistant' maintains the chat flow appearance.
-            await chatHistory.addMessage(sessionId, chatId, 'assistant', storedContent);
-
-            return sentMsg;
-        } catch (error) {
-            console.error('[ChatService] Error sending message:', error);
-            throw error;
-        }
+    /** As últimas mensagens; com before, as anteriores a uma delas. */
+    async getChatMessages(sessionId, chatId, limit = 100, before = null) {
+        const cut = before && (await db.get('SELECT id, timestamp FROM messages WHERE id = ? AND session_id = ? AND chat_id = ?', [before, sessionId, chatId]));
+        const rows = await db.all(
+            `SELECT id, role, content, timestamp, media, author, source, status, waveform, seconds, transcript FROM messages
+             WHERE session_id = ? AND chat_id = ? ${cut ? 'AND (timestamp < ? OR (timestamp = ? AND id < ?))' : ''}
+             ORDER BY timestamp DESC, id DESC LIMIT ?`,
+            [sessionId, chatId, ...(cut ? [cut.timestamp, cut.timestamp, cut.id] : []), limit]
+        );
+        return rows.reverse();
     }
 }
 

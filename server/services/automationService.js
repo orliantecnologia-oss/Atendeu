@@ -10,9 +10,13 @@ const notificationService = require('./notificationService');
 const webhookDispatcher = require('./webhookDispatcher');
 const { assertSafeUrl } = require('../utils/netGuard');
 const { fold } = require('../utils/text');
+const { fill } = require('../utils/fill');
+const agentQueue = require('./agent/queue');
 
-const TRIGGERS = ['new_lead', 'message', 'tag_added', 'stage_changed', 'order_confirmed', 'appointment_created', 'human_requested'];
-const FIELDS = ['message', 'temperature', 'sentiment', 'stage', 'tags', 'name', 'total'];
+const TRIGGERS = [
+    'new_lead', 'message', 'tag_added', 'stage_changed', 'order_confirmed', 'appointment_created', 'human_requested', 'link_used', 'campaign_reply', 'rating'
+];
+const FIELDS = ['message', 'temperature', 'sentiment', 'stage', 'tags', 'name', 'total', 'value', 'score'];
 const OPERATORS = ['eq', 'neq', 'contains', 'not_contains', 'gte', 'lte'];
 const MAX_COOLDOWN = 720;
 
@@ -26,6 +30,7 @@ function matches({ field, op, value }, facts) {
     const actual = facts[field];
     const wanted = fold(value);
     if (op === 'gte' || op === 'lte') {
+        if (actual === null || actual === undefined) return false;
         const [a, b] = [Number(actual), Number(String(value).replace(',', '.'))];
         return Number.isFinite(a) && Number.isFinite(b) && (op === 'gte' ? a >= b : a <= b);
     }
@@ -70,11 +75,13 @@ class AutomationService {
                 stage: lead.status,
                 tags: lead.tags,
                 name: lead.name,
-                total: data.total ?? null
+                total: data.total ?? null,
+                value: lead.value ?? null,
+                score: data.score ?? null
             };
             if (rule.trigger_value) {
-                const target = { message: ['message', 'contains'], tag_added: ['tag', 'eq'], stage_changed: ['stage', 'eq'] }[type];
-                if (target && !matches({ field: target[0], op: target[1], value: rule.trigger_value }, { ...facts, tag: data.tag })) continue;
+                const target = { message: ['message', 'contains'], tag_added: ['tag', 'eq'], stage_changed: ['stage', 'eq'], link_used: ['link', 'eq'] }[type];
+                if (target && !matches({ field: target[0], op: target[1], value: rule.trigger_value }, { ...facts, tag: data.tag, link: data.link })) continue;
             }
             if (!rule.conditions.every((c) => matches(c, facts))) continue;
             if (rule.cooldown_hours > 0) {
@@ -139,7 +146,7 @@ class AutomationService {
         }
         const cooldown = Math.min(Math.max(parseInt(input.cooldown_hours, 10) || 0, 0), MAX_COOLDOWN);
         // Sem intervalo, responder a cada mensagem vira um laço infinito quando o outro lado também é um robô.
-        if (input.trigger_type === 'message' && !cooldown && clean.some((a) => ['send_message', 'enroll'].includes(a.type))) {
+        if (input.trigger_type === 'message' && !cooldown && clean.some((a) => ['send_message', 'enroll', 'ask_muse'].includes(a.type))) {
             throw invalid('Para enviar mensagem a cada mensagem recebida, espere ao menos 1 hora antes de repetir com o mesmo contato.');
         }
         return {
@@ -156,10 +163,11 @@ class AutomationService {
         const v = await this.validate(input);
         const values = [v.name, v.trigger_type, v.trigger_value, v.conditions, v.actions, v.cooldown_hours];
         if (id) {
-            await db.run(
+            const { changes } = await db.run(
                 'UPDATE automations SET name = ?, trigger_type = ?, trigger_value = ?, conditions = ?, actions = ?, cooldown_hours = ? WHERE id = ? AND session_id = ?',
                 [...values, id, sessionId]
             );
+            if (!changes) throw Object.assign(new Error('Automação não encontrada.'), { status: 404 });
         } else {
             id = randomUUID();
             // Nasce desligada: quem cria revisa antes de ela mandar mensagem para clientes.
@@ -197,11 +205,12 @@ function parse(row) {
     return { ...row, conditions: JSON.parse(row.conditions || '[]'), actions: JSON.parse(row.actions || '[]') };
 }
 
-const fill = (text, { lead, chatId, data }) =>
-    text
-        .replace(/\{(nome|name)\}/gi, () => lead.name || '')
-        .replace(/\{telefone\}/gi, () => chatId.split('@')[0])
-        .replace(/\{total\}/gi, () => (data.total != null ? `R$ ${Number(data.total).toFixed(2).replace('.', ',')}` : ''));
+const fillFor = (text, { lead, chatId, data }) =>
+    fill(text, {
+        name: lead.name,
+        phone: chatId.split('@')[0],
+        vars: { total: data.total != null ? `R$ ${Number(data.total).toFixed(2).replace('.', ',')}` : '' }
+    });
 
 const ACTIONS = {
     add_tag: { needsValue: true, run: (value, c) => crmService.addTag(c.sessionId, c.chatId, value) },
@@ -210,7 +219,7 @@ const ACTIONS = {
         needsValue: true,
         async run(value, c) {
             const columns = await crmService.getColumns(c.sessionId);
-            if (!columns.some((col) => col.id === value)) throw new Error('A coluna escolhida não existe mais.');
+            if (!columns.some((col) => col.id === value)) throw new Error('A etapa escolhida não existe mais.');
             await crmService.updateLeadStatus(c.sessionId, c.chatId, value);
         }
     },
@@ -221,28 +230,33 @@ const ACTIONS = {
             if (!session?.connection.isConnected) throw new Error('WhatsApp desconectado.');
             const live = await pacing.isLive(c.sessionId, c.chatId);
             if (!live) {
-                if (c.lead.opted_out) throw skip('O cliente pediu para não receber mensagens.');
+                if (c.lead.opted_out) throw skip('O contato pediu para não receber mensagens.');
                 const gate = await pacing.check(c.sessionId, session.config);
                 if (!gate.ok) throw skip(`Não enviada: ${gate.reason}.`);
             }
-            await chatService.sendMessage(c.sessionId, c.chatId, fill(value, c), 'text', {}, c.sessionManager);
+            await chatService.sendText(c.sessionId, c.chatId, fillFor(value, c), 'sistema', c.sessionManager);
             if (!live) await pacing.record(c.sessionId);
         }
     },
     create_task: {
         needsValue: true,
-        run: (value, c) =>
-            db.run("INSERT INTO tasks (id, session_id, chat_id, title, due_date, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)", [
-                `task_${randomUUID()}`, c.sessionId, c.chatId, fill(value, c), Date.now() + 86400000, Date.now()
-            ])
+        run: (value, c) => notificationService.addTask(c.sessionId, c.chatId, fillFor(value, c), Date.now() + 86400000)
     },
-    notify: { needsValue: true, run: (value, c) => notificationService.create(c.sessionId, 'automation', fill(value, c)) },
+    notify: { needsValue: true, run: (value, c) => notificationService.create(c.sessionId, 'automation', fillFor(value, c), c.chatId) },
+    // O Muse escreve com o contexto da conversa, no lugar de um texto pronto.
+    ask_muse: {
+        needsValue: true,
+        async run(value, c) {
+            if (c.lead.opted_out) throw skip('O contato pediu para não receber mensagens.');
+            await agentQueue.openTask(c.sessionId, c.chatId, fillFor(value, c), { direct: true });
+        }
+    },
     enroll: { needsValue: true, run: (value, c) => followupService.enrollLead(c.sessionId, c.lead.id, c.chatId, value) },
     pause_bot: {
         needsValue: false,
         async run(_, c) {
             await crmService.setBotPaused(c.sessionId, c.chatId, true, { waiting: true });
-            await notificationService.create(c.sessionId, 'human_request', `Atenda ${c.lead.name || 'o cliente'}: ${c.rule.name}`);
+            await notificationService.create(c.sessionId, 'human_request', `Atenda ${c.lead.name || 'o contato'}: ${c.rule.name}`, c.chatId);
         }
     },
     webhook: {

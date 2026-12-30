@@ -6,7 +6,9 @@ const path = require('path');
 const { parseResponse } = require('../services/ai/commands');
 const { staticPixPayload, crc16 } = require('../utils/pix');
 const { assertSafeUrl, isPrivateAddress } = require('../utils/netGuard');
-const { MessageQueue } = require('../services/queue/messageQueue');
+const { fill, variablesIn } = require('../utils/fill');
+const { normalizeSettings, isOn } = require('../utils/schedule');
+const { SCORE } = require('../services/ratingService');
 const knowledge = require('../services/knowledgeBase');
 
 after(async () => {
@@ -46,28 +48,33 @@ test('URLs internas e arquivos locais são bloqueados', async () => {
     assert.equal(isPrivateAddress('192.168.0.5'), true);
 });
 
-test('fila mantém a ordem por conversa e não trava as outras', async () => {
-    const queue = new MessageQueue({ concurrency: 2, retryDelay: 60 });
-    const log = [];
-    let failed = false;
-    const slow = queue.add(async () => {
-        if (!failed) {
-            failed = true;
-            throw Object.assign(new Error('limite'), { status: 429 });
-        }
-        log.push('a1');
-    }, { chatId: 'a' });
-    const second = queue.add(async () => log.push('a2'), { chatId: 'a' });
-    const other = queue.add(async () => log.push('b1'), { chatId: 'b' });
-    await Promise.all([slow, second, other]);
-    assert.deepEqual(log, ['b1', 'a1', 'a2']);
-    assert.equal(queue.running, 0);
+test('variáveis nas mensagens: sem valor, somem sem deixar buraco', () => {
+    const contact = { phone: '5511987654321', name: 'Ana Souza', vars: { cidade: 'Santos' } };
+    assert.equal(fill('Oi, {primeiro_nome}! {Cidade}', contact), 'Oi, Ana! Santos');
+    assert.equal(fill('Oi {nome}!', { ...contact, name: '' }), 'Oi!');
+    assert.equal(fill('Oi {nome}!', { ...contact, name: '+55 11 98765-4321' }), 'Oi!', 'telefone não é nome');
+    assert.deepEqual(variablesIn('{Nome} {data da compra}'), ['nome', 'data_da_compra']);
+});
+
+test('a nota da avaliação é reconhecida sem confundir com pedido', () => {
+    for (const text of ['5', 'nota 4', 'Nota: 3', '5 estrelas', '5, ótimo atendimento!', '4 muito bom', '1 péssimo']) assert.ok(SCORE.test(text), text);
+    for (const text of ['2 pizzas', '3 da tarde', '5 minutos', '10', '6', 'quero 2', '4x sem juros']) assert.ok(!SCORE.test(text), text);
+});
+
+test('configuração inválida é recusada com explicação, e a pausa com hora marcada vence sozinha', () => {
+    assert.throws(() => normalizeSettings({ reminders: { enabled: true, text: '' } }), /texto do lembrete/);
+    assert.equal(normalizeSettings({ replyMode: 'x' }).replyMode, 'texto');
+    const now = Date.now();
+    assert.equal(isOn({ active: true }, now), true);
+    assert.equal(isOn({ active: false }, now), false);
+    assert.equal(isOn({ active: true, pausedUntil: now + 1000 }, now), false);
+    assert.equal(isOn({ active: true, pausedUntil: now - 1000 }, now), true);
 });
 
 test('base de conhecimento lista .txt, ignora acento, acha o trecho certo e não sai da pasta', async () => {
-    const file = (name, text) => ({ originalname: Buffer.from(name, 'utf8').toString('latin1'), mimetype: 'text/plain', buffer: Buffer.from(text), size: text.length });
-    await knowledge.addDocument('s1', file('políticas.txt', 'Entregamos em todo o Rio.\n\nHorários de funcionamento: segunda a sexta, 9h às 18h.\n\nTrocas em até 7 dias.'));
-    await knowledge.addDocument('s1', file('../../fora.txt', 'conteudo'));
+    const add = (name, text) => knowledge.addDocument('s1', { name, buffer: Buffer.from(text) });
+    await add('políticas.txt', 'Entregamos em todo o Rio.\n\nHorários de funcionamento: segunda a sexta, 9h às 18h.\n\nTrocas em até 7 dias.');
+    await add('../../fora.txt', 'conteudo');
     assert.deepEqual(knowledge.getDocuments('s1').map((d) => d.name).sort(), ['fora.txt', 'políticas.txt']);
     assert.equal(fs.existsSync(path.join(dir, 'storage', 'fora.txt')), false);
     assert.match(knowledge.getRelevantContext('s1', 'qual o horario de voces?'), /9h às 18h/);
@@ -92,6 +99,6 @@ test('lê PDF', async () => {
     });
     const xref = pdf.length;
     pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
-    await knowledge.addDocument('s2', { originalname: 'g.pdf', mimetype: 'application/pdf', buffer: Buffer.from(pdf, 'latin1'), size: pdf.length });
+    await knowledge.addDocument('s2', { name: 'g.pdf', buffer: Buffer.from(pdf, 'latin1') });
     assert.match(knowledge.getRelevantContext('s2', 'garantia'), /doze meses/);
 });

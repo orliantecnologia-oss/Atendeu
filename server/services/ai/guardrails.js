@@ -1,10 +1,10 @@
 /**
- * Conferência da resposta da IA antes de ela chegar ao cliente.
+ * Conferência da resposta do Muse antes de ela chegar ao contato.
  * Funções puras: quem chama decide o que fazer com cada problema.
  */
 const { fold, isRepetition } = require('../../utils/text');
 
-const INTERNALS = /\[\[|COMANDOS \(invis|BASE DE CONHECIMENTO \(|COLUNAS DO CRM|SEQUÊNCIAS:\n|\{CURRENT_DATE\}|\bprompt d[eo] sistema\b|\bsystem prompt\b/i;
+const INTERNALS = /\[\[|COMANDOS \(invis|BASE DE CONHECIMENTO \(|ETAPAS DO FUNIL|SOBRE O NEGÓCIO \(|SEQUÊNCIAS:\n|\{CURRENT_DATE\}|\bprompt d[eo] sistema\b|\bsystem prompt\b/i;
 // "Vou confirmar seu pedido" é rotina; "vou confirmar se aceitamos" é uma pergunta sem resposta.
 const UNKNOWN =
     /\b(vou|vamos|irei|preciso)\s+(confirmar|verificar|checar|consultar|conferir)\b(?!\s+(?:(?:o|a|os|as|seu|sua|seus|suas|esse|este|esta|essa)\s+)?(?:pedido|agendamento|hor[áa]rio|agenda|reserva|endere[çc]o|dados|pagamento|compra|carrinho|consulta))|\bn[ãa]o\s+(tenho|encontrei|possuo)\s+(essa|esta|a)\s+informa|\bn[ãa]o\s+sei\s+(te\s+)?(informar|dizer)\b/i;
@@ -115,7 +115,7 @@ const COMPANY_FREE_DELIVERY =
     /\b(frete|entregas?|delivery)\b[^.!?\n]{0,40}(gr[aá]tis|gratuit|sem (custo|taxa)|por nossa conta)|(gr[aá]tis|gratuit\w*|sem (custo|taxa)|n[ãa]o cobramos)\b[^.!?\n]{0,40}\b(frete|entrega|delivery)/i;
 
 /**
- * Preços e concessões que a IA citou sem respaldo no catálogo, na base ou no que a empresa já disse.
+ * Preços e concessões que o Muse citou sem respaldo no catálogo, na base ou no que a empresa já disse.
  * sources: textos da empresa; products: catálogo; extra: valores do pedido aberto; said: o que o cliente escreveu,
  * que ajuda a entender quantidades mas nunca autoriza um preço.
  */

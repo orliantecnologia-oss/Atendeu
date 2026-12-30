@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala ou atualiza o MultBot pessoal. Não usa root, não abre portas e não altera nada fora da pasta do usuário.
+# Instala ou atualiza o programa do MultBot. Não usa root, não abre portas e não altera nada fora da pasta do usuário.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
@@ -33,6 +33,6 @@ echo "4/4 Iniciando"
 
 cat <<'FIM'
 
-Instalado. Faltam os passos que só o Muse faz: o Espaço e o gancho (veja AGENTS.md, passos 2 a 4).
+Programa instalado. Faltam os passos que só o Muse faz: o Espaço e o gancho (AGENTS.md, passos 2 a 4).
 Se "multbot" não for encontrado, use ~/.local/bin/multbot.
 FIM

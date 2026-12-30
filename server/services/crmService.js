@@ -1,161 +1,183 @@
+/** Contatos, etiquetas e funil. */
+const { randomUUID } = require('crypto');
 const db = require('../db/database');
 const agentQueue = require('./agent/queue');
-const chatHistory = require('./storage/chatHistory');
-const openRouterService = require('./ai/openrouter');
 const followupService = require('./followupService');
 const suppression = require('./suppression');
 const { publish } = require('./events');
 
+const OUTSIDE = 'archived'; // está nos contatos, mas ainda não entrou no funil
+const KINDS = ['aberta', 'ganho', 'perdido'];
+const DEFAULT_STAGES = [
+    ['new', 'Novo', 'aberta'],
+    ['interested', 'Em conversa', 'aberta'],
+    ['negotiation', 'Proposta enviada', 'aberta'],
+    ['closed', 'Fechado', 'ganho'],
+    ['lost', 'Perdido', 'perdido']
+];
+const EDITABLE = ['name', 'email', 'temperature', 'summary', 'sentiment', 'value'];
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+function mapLead(row) {
+    return { ...row, chatId: row.chat_id, sessionId: row.session_id, tags: JSON.parse(row.tags || '[]'), sentiment: row.sentiment || 'neutral' };
+}
+
 class CrmService {
     constructor() {
-        this.io = null;
         this.tagLocks = new Map();
     }
 
-    setIo(io) {
-        this.io = io;
-    }
+    // --- FUNIL ---
 
-    // --- COLUMNS MANAGEMENT ---
     async getColumns(sessionId) {
-        try {
-            const columns = await db.all(
-                'SELECT * FROM kanban_columns WHERE session_id = ? ORDER BY display_order ASC',
-                [sessionId]
-            );
-
-            if (columns.length === 0) {
-                // Initialize Defaults
-                const defaults = [
-                    { id: `new_${sessionId}`, title: 'Novos Contatos', color: '#3B82F6', display_order: 0 },
-                    { id: `interested_${sessionId}`, title: 'Interessados', color: '#EAB308', display_order: 1 },
-                    { id: `negotiation_${sessionId}`, title: 'Em Negociação', color: '#F97316', display_order: 2 },
-                    { id: `closed_${sessionId}`, title: 'Fechado/Pago', color: '#22C55E', display_order: 3 }
-                ];
-
-                for (const col of defaults) {
-                    await db.run(
-                        'INSERT INTO kanban_columns (id, session_id, title, color, display_order) VALUES (?, ?, ?, ?, ?)',
-                        [col.id, sessionId, col.title, col.color, col.display_order]
-                    );
-                }
-                return defaults;
+        const columns = await db.all('SELECT * FROM kanban_columns WHERE session_id = ? ORDER BY display_order, rowid', [sessionId]);
+        if (!columns.length) {
+            for (const [order, [key, title, kind]] of DEFAULT_STAGES.entries()) {
+                await db.run('INSERT OR IGNORE INTO kanban_columns (id, session_id, title, kind, display_order) VALUES (?, ?, ?, ?, ?)', [
+                    `${key}_${sessionId}`, sessionId, title, kind, order
+                ]);
             }
-            return columns;
-        } catch (e) {
-            console.error('Erro ao buscar colunas:', e);
-            return [];
+            return this.getColumns(sessionId);
         }
+        if (columns.every((c) => !c.kind)) {
+            // Funis criados antes de existir "ganho" e "perdido": o nome da etapa diz qual é qual.
+            for (const c of columns) {
+                c.kind = /perdid|desist|cancel/i.test(c.title) ? 'perdido' : /^closed_/.test(c.id) || /fechad|ganh|pago|vendid|conclu/i.test(c.title) ? 'ganho' : 'aberta';
+                await db.run('UPDATE kanban_columns SET kind = ? WHERE id = ?', [c.kind, c.id]);
+            }
+        }
+        return columns.map((c) => ({ ...c, kind: KINDS.includes(c.kind) ? c.kind : 'aberta' }));
     }
 
-    async addColumn(sessionId, title, color) {
-        const id = `col_${require('crypto').randomUUID()}`;
-        // Get max order
-        const last = await db.get('SELECT MAX(display_order) as maxOrder FROM kanban_columns WHERE session_id = ?', [
-            sessionId
-        ]);
-        const order = (last?.maxOrder || 0) + 1;
+    async firstColumn(sessionId) {
+        const columns = await this.getColumns(sessionId);
+        return (columns.find((c) => c.kind === 'aberta') || columns[0]).id;
+    }
 
+    /** Recebe o funil inteiro, na ordem. Quem estava numa etapa apagada volta para a primeira. */
+    async saveColumns(sessionId, list) {
+        const stages = (Array.isArray(list) ? list : []).map((s) => ({
+            id: s?.id ? String(s.id) : null,
+            title: String(s?.title || '').replace(/\s+/g, ' ').trim().slice(0, 40),
+            kind: KINDS.includes(s?.kind) ? s.kind : 'aberta'
+        }));
+        if (stages.length < 2 || stages.length > 12) throw fail(400, 'O funil precisa ter de 2 a 12 etapas.');
+        if (stages.some((s) => !s.title)) throw fail(400, 'Dê um nome para cada etapa.');
+        if (!stages.some((s) => s.kind === 'aberta')) throw fail(400, 'Deixe ao menos uma etapa em andamento.');
+        const current = await this.getColumns(sessionId);
+        for (const [order, stage] of stages.entries()) {
+            if (stage.id && current.some((c) => c.id === stage.id)) {
+                await db.run('UPDATE kanban_columns SET title = ?, kind = ?, display_order = ? WHERE id = ? AND session_id = ?', [stage.title, stage.kind, order, stage.id, sessionId]);
+            } else {
+                stage.id = `col_${randomUUID()}`;
+                await db.run('INSERT INTO kanban_columns (id, session_id, title, kind, display_order) VALUES (?, ?, ?, ?, ?)', [stage.id, sessionId, stage.title, stage.kind, order]);
+            }
+        }
+        const removed = current.filter((c) => !stages.some((s) => s.id === c.id));
+        for (const { id } of removed) {
+            await db.run('UPDATE leads SET status = ? WHERE session_id = ? AND status = ?', [stages.find((s) => s.kind === 'aberta').id, sessionId, id]);
+            await db.run('DELETE FROM kanban_columns WHERE id = ? AND session_id = ?', [id, sessionId]);
+        }
+        await this.repairStages(sessionId);
+    }
+
+    /** Contato apontando para uma etapa que não existe sumiria do funil. */
+    async repairStages(sessionId) {
+        const first = await this.firstColumn(sessionId);
         await db.run(
-            'INSERT INTO kanban_columns (id, session_id, title, color, display_order) VALUES (?, ?, ?, ?, ?)',
-            [id, sessionId, title, color, order]
+            `UPDATE leads SET status = ? WHERE session_id = ? AND COALESCE(status, '') != '${OUTSIDE}'
+             AND COALESCE(status, '') NOT IN (SELECT id FROM kanban_columns WHERE session_id = ?)`,
+            [first, sessionId, sessionId]
         );
-        return { id, sessionId, title, color, display_order: order };
-    }
-
-    async updateColumn(sessionId, colId, updates) {
-        // Build dynamic query
-        const sets = [];
-        const values = [];
-        if (updates.title) {
-            sets.push('title = ?');
-            values.push(updates.title);
-        }
-        if (updates.color) {
-            sets.push('color = ?');
-            values.push(updates.color);
-        }
-
-        if (sets.length === 0) return null;
-
-        values.push(colId);
-        values.push(sessionId);
-
-        await db.run(`UPDATE kanban_columns SET ${sets.join(', ')} WHERE id = ? AND session_id = ?`, values);
-        return { id: colId, ...updates }; // optimistically return
-    }
-
-    async deleteColumn(sessionId, colId) {
-        await db.run('DELETE FROM kanban_columns WHERE id = ? AND session_id = ?', [colId, sessionId]);
-        return true;
-    }
-
-    // --- LEADS MANAGEMENT ---
-    async getLeads(sessionId) {
-        try {
-            const rows = await db.all('SELECT * FROM leads WHERE session_id = ?', [sessionId]);
-            return rows.map(this.mapLeadRow);
-        } catch (e) {
-            console.error('Erro ao buscar leads:', e);
-            return [];
-        }
-    }
-
-    async getLead(sessionId, chatId) {
-        try {
-            const row = await db.get('SELECT * FROM leads WHERE session_id = ? AND chat_id = ?', [sessionId, chatId]);
-            return row ? this.mapLeadRow(row) : null;
-        } catch (e) {
-            return null;
-        }
-    }
-
-    mapLeadRow(row) {
-        return {
-            ...row,
-            chatId: row.chat_id,
-            sessionId: row.session_id,
-            tags: JSON.parse(row.tags || '[]'),
-            lastUpdate: row.last_update,
-            createdAt: row.created_at,
-            profilePicUrl: row.profile_pic_url,
-            sentiment: row.sentiment || 'neutral'
-        };
     }
 
     async updateLeadStatus(sessionId, chatId, status) {
         const before = await this.getLead(sessionId, chatId);
-        await db.run('UPDATE leads SET status = ?, last_update = ? WHERE session_id = ? AND chat_id = ?', [
-            status,
-            Date.now(),
-            sessionId,
-            chatId
-        ]);
-        const updatedLead = await this.getLead(sessionId, chatId);
-
-        // Trigger: COLUMN_MOVE
-        if (updatedLead) {
-            followupService.checkAndEnroll(sessionId, 'COLUMN_MOVE', status, updatedLead.id, chatId);
-            if (before?.status !== status) publish('stage_changed', sessionId, chatId);
-            if (this.io) {
-                this.io.emit('leadUpdated', { sessionId, lead: updatedLead });
-            }
+        if (!before || before.status === status) return before;
+        await db.run('UPDATE leads SET status = ? WHERE id = ?', [status, before.id]);
+        if (status !== OUTSIDE) {
+            await this.recordStage(sessionId, chatId, before.status, status, before.value);
+            await followupService.checkAndEnroll(sessionId, 'COLUMN_MOVE', status, before.id, chatId);
+            publish('stage_changed', sessionId, chatId);
         }
-
-        return updatedLead;
+        return this.getLead(sessionId, chatId);
     }
 
+    recordStage(sessionId, chatId, from, to, value = null) {
+        return db.run('INSERT INTO stage_events (session_id, chat_id, from_stage, to_stage, value, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
+            sessionId, chatId, from === OUTSIDE ? null : from, to, value, Date.now()
+        ]);
+    }
+
+    // --- CONTATOS ---
+
+    async getLead(sessionId, chatId) {
+        const row = await db.get('SELECT * FROM leads WHERE session_id = ? AND chat_id = ?', [sessionId, chatId]);
+        return row ? mapLead(row) : null;
+    }
+
+    async updateLead(sessionId, chatId, updates) {
+        const lead = await this.getLead(sessionId, chatId);
+        if (!lead) return null;
+        const fields = EDITABLE.filter((f) => updates[f] !== undefined);
+        if (fields.length) await db.run(`UPDATE leads SET ${fields.map((f) => `${f} = ?`).join(', ')} WHERE id = ?`, [...fields.map((f) => updates[f]), lead.id]);
+        return this.getLead(sessionId, chatId);
+    }
+
+    insertLead(sessionId, chatId, name, status, now) {
+        // OR IGNORE: duas mensagens simultâneas do mesmo contato novo não podem falhar.
+        return db.run(
+            `INSERT OR IGNORE INTO leads (id, session_id, chat_id, name, status, temperature, tags, summary, email, last_update, created_at)
+             VALUES (?, ?, ?, ?, ?, 'cold', '[]', '', '', ?, ?)`,
+            [`${sessionId}_${chatId}`, sessionId, chatId, name || chatId.split('@')[0], status, now, now]
+        );
+    }
+
+    /** Põe alguém nos contatos sem abrir conversa nem disparar automações: importação e disparos. */
+    async ensureContact(sessionId, chatId, name) {
+        const { changes } = await this.insertLead(sessionId, chatId, name, OUTSIDE, Date.now());
+        if (changes && (await suppression.has(sessionId, chatId))) await this.setOptOut(sessionId, chatId, true);
+        return { lead: await this.getLead(sessionId, chatId), isNew: changes > 0 };
+    }
+
+    /** Cria o contato na primeira mensagem ou atualiza a última atividade. */
+    async trackInteraction(sessionId, chatId, name) {
+        const now = Date.now();
+        const phone = chatId.split('@')[0];
+        const first = await this.firstColumn(sessionId);
+        const { changes } = await this.insertLead(sessionId, chatId, name || phone, first, now);
+        if (!changes) {
+            // O nome do WhatsApp só substitui um telefone; nomes corrigidos no painel são preservados.
+            await db.run(
+                `UPDATE leads SET last_update = ?, name = CASE WHEN name IS NULL OR name IN ('', ?, ?) THEN ? ELSE name END WHERE session_id = ? AND chat_id = ?`,
+                [now, phone, chatId, name || phone, sessionId, chatId]
+            );
+        }
+        // Contato apagado que volta a escrever é atendido, mas segue fora dos disparos até pedir VOLTAR.
+        if (changes && (await suppression.has(sessionId, chatId))) await this.setOptOut(sessionId, chatId, true);
+        // Veio de uma lista e escreveu pela primeira vez: agora entra no funil.
+        const joined = changes ? 1 : (await db.run('UPDATE leads SET status = ? WHERE session_id = ? AND chat_id = ? AND status = ?', [first, sessionId, chatId, OUTSIDE])).changes;
+        const lead = await this.getLead(sessionId, chatId);
+        if (joined) {
+            await this.recordStage(sessionId, chatId, null, first, lead.value);
+            await followupService.checkAndEnroll(sessionId, 'NEW_LEAD', null, lead.id, chatId);
+            publish('new_lead', sessionId, chatId);
+        }
+        return lead;
+    }
+
+    // --- ETIQUETAS ---
+
     /** Uma alteração de etiquetas por vez em cada contato: duas simultâneas perdiam uma delas. */
-    async changeTags(sessionId, chatId, change) {
+    changeTags(sessionId, chatId, change) {
         const key = `${sessionId}:${chatId}`;
         const turn = (this.tagLocks.get(key) || Promise.resolve()).then(async () => {
             const lead = await this.getLead(sessionId, chatId);
             if (!lead) return null;
-            const tags = change(lead.tags || []);
-            await db.run('UPDATE leads SET tags = ?, last_update = ? WHERE id = ?', [JSON.stringify(tags), Date.now(), lead.id]);
-            const updated = await this.getLead(sessionId, chatId);
-            if (this.io) this.io.emit('leadUpdated', { sessionId, lead: updated });
-            return updated;
+            const tags = change(lead.tags);
+            if (tags.join('\n') !== lead.tags.join('\n')) await db.run('UPDATE leads SET tags = ? WHERE id = ?', [JSON.stringify(tags), lead.id]);
+            return { ...lead, tags };
         });
         const settled = turn.catch(() => {});
         this.tagLocks.set(key, settled);
@@ -163,205 +185,56 @@ class CrmService {
         return turn;
     }
 
-    async addTag(sessionId, chatId, tagName) {
+    async addTag(sessionId, chatId, rawName) {
+        const tag = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+        if (!tag) return null;
         let isNew = false;
         const lead = await this.changeTags(sessionId, chatId, (tags) => {
-            isNew = !tags.includes(tagName);
-            return isNew ? [...tags, tagName] : tags;
+            isNew = !tags.some((t) => t.toLowerCase() === tag.toLowerCase());
+            return isNew ? [...tags, tag] : tags;
         });
-        if (lead && isNew) publish('tag_added', sessionId, chatId, { tag: tagName });
+        if (lead && isNew) publish('tag_added', sessionId, chatId, { tag });
         return lead;
     }
 
-    removeTag(sessionId, chatId, tagName) {
-        return this.changeTags(sessionId, chatId, (tags) => tags.filter((t) => t !== tagName));
+    removeTag(sessionId, chatId, tag) {
+        return this.changeTags(sessionId, chatId, (tags) => tags.filter((t) => t !== tag));
     }
 
-    async updateLead(sessionId, chatId, updates) {
-        const lead = await this.getLead(sessionId, chatId);
-        if (!lead) return null;
-
-        const sets = ['last_update = ?'];
-        const values = [Date.now()];
-
-        if (updates.name) { sets.push('name = ?'); values.push(updates.name); }
-        if (updates.email) { sets.push('email = ?'); values.push(updates.email); }
-        if (updates.temperature) { sets.push('temperature = ?'); values.push(updates.temperature); }
-        if (updates.summary) { sets.push('summary = ?'); values.push(updates.summary); }
-        if (updates.status) { sets.push('status = ?'); values.push(updates.status); }
-        if (updates.sentiment) { sets.push('sentiment = ?'); values.push(updates.sentiment); }
-
-        values.push(lead.id);
-
-        await db.run(`UPDATE leads SET ${sets.join(', ')} WHERE id = ?`, values);
-
-        const updated = await this.getLead(sessionId, chatId);
-        if (this.io) this.io.emit('leadUpdated', { sessionId, lead: updated });
-        return updated;
+    /** Troca o nome em todos os contatos. Sem nome novo, apaga a etiqueta. */
+    async renameTag(sessionId, tag, next) {
+        const rows = await db.all('SELECT chat_id FROM leads WHERE session_id = ? AND EXISTS (SELECT 1 FROM json_each(leads.tags) WHERE value = ?)', [sessionId, tag]);
+        for (const { chat_id: chatId } of rows) {
+            await this.changeTags(sessionId, chatId, (tags) => [...new Set(tags.map((t) => (t === tag ? next : t)).filter(Boolean))]);
+        }
+        return rows.length;
     }
 
-    /** Cria o contato na primeira mensagem ou atualiza a última atividade. */
-    async trackInteraction(sessionId, chatId, name, profilePicUrl) {
-        const now = Date.now();
-        const leadId = `${sessionId}_${chatId}`;
-        // OR IGNORE: duas mensagens simultâneas do mesmo contato novo não podem falhar.
-        const { changes } = await db.run(
-            `INSERT OR IGNORE INTO leads (
-                id, session_id, chat_id, name, status, temperature, tags,
-                profile_pic_url, summary, email, last_update, created_at, last_message_from
-            ) VALUES (?, ?, ?, ?, ?, 'cold', '[]', ?, 'Novo contato detectado.', '', ?, ?, 'user')`,
-            [leadId, sessionId, chatId, name || chatId, `new_${sessionId}`, profilePicUrl || null, now, now]
+    getAllTags(sessionId) {
+        return db.all(
+            `SELECT t.value AS name, COUNT(*) AS total FROM leads l, json_each(l.tags) t WHERE l.session_id = ? GROUP BY t.value ORDER BY total DESC, name`,
+            [sessionId]
         );
-        if (!changes) {
-            // O nome do WhatsApp só substitui um telefone; nomes corrigidos no CRM são preservados.
-            const phone = chatId.split('@')[0];
-            await db.run(
-                `UPDATE leads SET last_update = ?, profile_pic_url = COALESCE(?, profile_pic_url),
-                    name = CASE WHEN name IS NULL OR name IN (?, ?) THEN ? ELSE name END
-                 WHERE session_id = ? AND chat_id = ?`,
-                [now, profilePicUrl || null, phone, chatId, name || phone, sessionId, chatId]
-            );
-        }
-        // Contato apagado que volta a escrever é atendido, mas segue fora das campanhas até pedir VOLTAR.
-        if (changes && (await suppression.has(sessionId, chatId))) await this.setOptOut(sessionId, chatId, true);
-        const lead = await this.getLead(sessionId, chatId);
-        if (changes) {
-            await followupService.checkAndEnroll(sessionId, 'NEW_LEAD', null, lead.id, chatId);
-            publish('new_lead', sessionId, chatId);
-        }
-        if (this.io) this.io.emit('leadUpdated', { sessionId, lead });
-        return lead;
     }
 
-    /** waiting: o cliente ficou esperando uma pessoa. Sem isso, a conversa sumiria da vista da equipe. */
+    // --- ATENDIMENTO ---
+
+    /** waiting: o contato ficou esperando uma pessoa. Sem isso, a conversa sumiria da vista do dono. */
     async setBotPaused(sessionId, chatId, paused, { waiting = false, until = null } = {}) {
         await db.run(
             `UPDATE leads SET bot_paused = ?, needs_human_since = CASE WHEN ? THEN COALESCE(needs_human_since, ?) ELSE NULL END,
                 bot_resumed_at = CASE WHEN ? THEN bot_resumed_at ELSE ? END, paused_until = ? WHERE session_id = ? AND chat_id = ?`,
             [paused ? 1 : 0, paused && waiting ? 1 : 0, Date.now(), paused ? 1 : 0, Date.now(), paused ? until : null, sessionId, chatId]
         );
-        if (paused) await agentQueue.close(sessionId, chatId); // uma pessoa assumiu: o agente não responde mais
-    }
-
-    /** Uma pessoa respondeu pelo painel. */
-    async markAnswered(sessionId, chatId) {
-        await agentQueue.close(sessionId, chatId);
-        await db.run('UPDATE leads SET needs_human_since = NULL WHERE session_id = ? AND chat_id = ?', [sessionId, chatId]);
+        if (paused) await agentQueue.close(sessionId, chatId); // uma pessoa assumiu: o Muse não responde mais
     }
 
     async setOptOut(sessionId, chatId, optedOut) {
         await db.run('UPDATE leads SET opted_out = ? WHERE session_id = ? AND chat_id = ?', [optedOut ? 1 : 0, sessionId, chatId]);
-        if (!optedOut) await suppression.remove(sessionId, chatId);
-        if (optedOut) {
-            await db.run("UPDATE followup_jobs SET status = 'cancelled' WHERE session_id = ? AND chat_id = ? AND status = 'pending'", [sessionId, chatId]);
-        }
-    }
-
-    async addManualLead(sessionId, name, phone, email = '', tags = [], addToKanban = true) {
-        const chatId = phone.includes('@') ? phone : `${phone.replace(/\D/g, '')}@s.whatsapp.net`;
-
-        const existing = await this.getLead(sessionId, chatId);
-        if (existing) throw new Error('Cliente já cadastrado');
-
-        const now = Date.now();
-        const lead = {
-            id: `${sessionId}_${chatId}`,
-            sessionId,
-            chatId,
-            name,
-            profilePicUrl: null,
-            status: addToKanban ? `new_${sessionId}` : 'archived',
-            temperature: 'cold',
-            summary: 'Cliente cadastrado manualmente.',
-            tags: tags || [],
-            email,
-            lastUpdate: now,
-            createdAt: now
-        };
-
-        await db.run(
-            `INSERT INTO leads (
-                id, session_id, chat_id, name, status, temperature, tags, 
-                profile_pic_url, summary, email, last_update, created_at, sentiment
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-                lead.id,
-                sessionId,
-                chatId,
-                lead.name,
-                lead.status,
-                lead.temperature,
-                JSON.stringify(lead.tags),
-                lead.profilePicUrl,
-                lead.summary,
-                lead.email,
-                lead.lastUpdate,
-                lead.createdAt,
-                lead.sentiment
-            ]
-        );
-        publish('new_lead', sessionId, chatId);
-        for (const tag of Array.isArray(lead.tags) ? lead.tags : []) publish('tag_added', sessionId, chatId, { tag });
-        if (this.io) {
-            this.io.emit('leadUpdated', { sessionId, lead });
-        }
-        return lead;
-    }
-
-    async getAllTags(sessionId) {
-        const rows = await db.all('SELECT tags FROM leads WHERE session_id = ?', [sessionId]);
-        const tags = new Set();
-        rows.forEach((r) => {
-            const list = JSON.parse(r.tags || '[]');
-            list.forEach((t) => tags.add(t));
-        });
-        return Array.from(tags);
-    }
-
-    async getLeadsByTag(sessionId, tag) {
-        // SQLite doesn't have good JSON support in basic version, used LIKE hack
-        // or filter in JS. Since leads count is small (<1000 usually), JS filter is fine.
-        const leads = await this.getLeads(sessionId);
-        return leads.filter((l) => l.tags && l.tags.includes(tag));
-    }
-
-    async autoQualify(sessionId, chatId, apiKey, model, track) {
-        const history = await chatHistory.getHistory(sessionId, chatId, 12);
-        if (history.length < 2) return null;
-        const columns = await this.getColumns(sessionId);
-
-        try {
-            const result = await openRouterService.generateJson(
-                `Analise a conversa entre um vendedor e um cliente e classifique o cliente no funil.
-
-CONVERSA:
-${history.map((m) => `${m.role === 'user' ? 'Cliente' : 'Vendedor'}: ${m.content}`).join('\n')}
-
-COLUNAS:
-${columns.map((c) => `- ${c.id} (${c.title})`).join('\n')}
-
-Responda: {"column_id":"id da coluna","temperature":"cold|warm|hot","summary":"resumo em 1 frase","name":"nome informado pelo cliente ou null","email":"e-mail informado ou null"}`,
-                apiKey,
-                { model, maxTokens: 300, track }
-            );
-            if (!columns.some((c) => c.id === result.column_id)) return null;
-
-            const current = await this.getLead(sessionId, chatId);
-            if (!current) return null;
-            await this.updateLead(sessionId, chatId, {
-                temperature: ['cold', 'warm', 'hot'].includes(result.temperature) ? result.temperature : undefined,
-                summary: typeof result.summary === 'string' ? result.summary : undefined,
-                name: typeof result.name === 'string' ? result.name : undefined,
-                email: /^\S+@\S+\.\S+$/.test(result.email || '') ? result.email : undefined
-            });
-            // Passa por updateLeadStatus para disparar os funis ligados à mudança de coluna.
-            if (current.status !== result.column_id) await this.updateLeadStatus(sessionId, chatId, result.column_id);
-            return await this.getLead(sessionId, chatId);
-        } catch (error) {
-            console.error('[CRM] Erro na auto-qualificação:', error.message);
-            return null;
-        }
+        if (!optedOut) return suppression.remove(sessionId, chatId);
+        await db.run("UPDATE followup_jobs SET status = 'cancelled' WHERE session_id = ? AND chat_id = ? AND status = 'pending'", [sessionId, chatId]);
     }
 }
 
 module.exports = new CrmService();
+module.exports.OUTSIDE = OUTSIDE;

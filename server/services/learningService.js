@@ -4,11 +4,11 @@ const knowledgeBase = require('./knowledgeBase');
 const notificationService = require('./notificationService');
 const { similarity } = require('../utils/text');
 
-/** Eventos da IA que alimentam a tela de Evolução. */
+/** O que aconteceu nas respostas do Muse, para os relatórios. */
 const log = (sessionId, chatId, type) =>
     db.run('INSERT INTO ai_events (session_id, chat_id, type, created_at) VALUES (?, ?, ?, ?)', [sessionId, chatId, type, Date.now()]);
 
-/** Guarda uma pergunta que a IA não soube responder. Perguntas parecidas somam no mesmo registro. */
+/** Guarda uma pergunta que o Muse não soube responder. Perguntas parecidas somam no mesmo registro. */
 async function recordGap(sessionId, chatId, rawQuestion) {
     const question = String(rawQuestion || '').replace(/\s+/g, ' ').trim().slice(0, 300);
     if (question.length < 6) return;
@@ -23,7 +23,7 @@ async function recordGap(sessionId, chatId, rawQuestion) {
     await db.run("INSERT INTO ai_gaps (id, session_id, chat_id, question, status, hits, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', 1, ?, ?)", [
         randomUUID(), sessionId, chatId, question, now, now
     ]);
-    await notificationService.create(sessionId, 'learning', `A IA não soube responder: "${question.slice(0, 120)}"`);
+    await notificationService.create(sessionId, 'learning', `O Muse não soube responder: "${question.slice(0, 120)}"`, chatId);
 }
 
 const list = (sessionId) =>
@@ -38,7 +38,7 @@ async function publishTaught(sessionId) {
     knowledgeBase.setTaught(sessionId, rows);
 }
 
-/** Só o que uma pessoa escreveu entra na base: a IA nunca ensina a si mesma. */
+/** Só o que uma pessoa escreveu entra na base: o Muse nunca ensina a si mesmo. */
 async function answer(sessionId, id, { question, answer: text }) {
     const clean = String(text || '').trim().slice(0, 3000);
     if (!clean) throw Object.assign(new Error('Escreva a resposta.'), { status: 400 });

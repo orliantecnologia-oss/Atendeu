@@ -1,219 +1,92 @@
+/** Produtos e preços. É daqui, e do que o dono escreveu, que sai todo valor citado pelo Muse. */
+const { randomUUID } = require('crypto');
 const db = require('../db/database');
-const crypto = require('crypto');
 
-const genId = () => crypto.randomUUID();
+const MAX_PRODUCTS = 1000;
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const clip = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const money = (value) => `R$ ${Number(value).toFixed(2).replace('.', ',')}`;
+
+/** Aceita 1234.5, "1.234,50" e "R$ 35". */
+function parsePrice(raw) {
+    const text = String(raw ?? '').replace(/[^\d.,]/g, '');
+    const value = typeof raw === 'number' ? raw : Number(text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : text);
+    if (!(value > 0) || value >= 1e7) throw fail(400, 'Escreva um preço maior que zero, como 35,00.');
+    return Math.round(value * 100) / 100;
+}
 
 class CatalogService {
-    // ─── CATEGORIES ───
-
-    async getCategories(sessionId) {
+    getProducts(sessionId) {
         return db.all(
-            'SELECT * FROM catalog_categories WHERE session_id = ? ORDER BY display_order, name',
+            `SELECT p.id, p.name, p.description, p.price, p.is_available, c.name AS category FROM catalog_products p
+             LEFT JOIN catalog_categories c ON c.id = p.category_id WHERE p.session_id = ? ORDER BY c.display_order, p.display_order, p.name`,
             [sessionId]
         );
-    }
-
-    async addCategory(sessionId, { name, icon = 'category' }) {
-        const id = genId();
-        const maxOrder = await db.get(
-            'SELECT MAX(display_order) as max_order FROM catalog_categories WHERE session_id = ?',
-            [sessionId]
-        );
-        const order = (maxOrder?.max_order ?? -1) + 1;
-
-        await db.run(
-            'INSERT INTO catalog_categories (id, session_id, name, icon, display_order) VALUES (?, ?, ?, ?, ?)',
-            [id, sessionId, name, icon, order]
-        );
-        return { id, session_id: sessionId, name, icon, display_order: order, is_active: 1 };
-    }
-
-    async updateCategory(categoryId, data) {
-        const fields = [];
-        const values = [];
-        if (data.name !== undefined) { fields.push('name = ?'); values.push(data.name); }
-        if (data.icon !== undefined) { fields.push('icon = ?'); values.push(data.icon); }
-        if (data.display_order !== undefined) { fields.push('display_order = ?'); values.push(data.display_order); }
-        if (data.is_active !== undefined) { fields.push('is_active = ?'); values.push(data.is_active ? 1 : 0); }
-
-        if (fields.length === 0) return;
-        values.push(categoryId);
-        await db.run(`UPDATE catalog_categories SET ${fields.join(', ')} WHERE id = ?`, values);
-    }
-
-    async deleteCategory(categoryId) {
-        await db.run('UPDATE catalog_products SET category_id = NULL WHERE category_id = ?', [categoryId]);
-        await db.run('DELETE FROM catalog_categories WHERE id = ?', [categoryId]);
-    }
-
-    // ─── PRODUCTS ───
-
-    async getProducts(sessionId, categoryId = null) {
-        let sql = 'SELECT p.*, c.name as category_name FROM catalog_products p LEFT JOIN catalog_categories c ON p.category_id = c.id WHERE p.session_id = ?';
-        const params = [sessionId];
-
-        if (categoryId) {
-            sql += ' AND p.category_id = ?';
-            params.push(categoryId);
-        }
-
-        sql += ' ORDER BY p.display_order, p.name';
-        return db.all(sql, params);
     }
 
     getAvailableProducts(sessionId) {
-        return db.all(
-            'SELECT * FROM catalog_products WHERE session_id = ? AND is_available = 1 ORDER BY display_order, name LIMIT 200',
-            [sessionId]
-        );
+        return db.all('SELECT * FROM catalog_products WHERE session_id = ? AND is_available = 1 ORDER BY display_order, name LIMIT 200', [sessionId]);
     }
 
-    async getProduct(productId) {
-        const product = await db.get('SELECT * FROM catalog_products WHERE id = ?', [productId]);
-        if (product) {
-            product.variations = await db.all(
-                'SELECT * FROM catalog_variations WHERE product_id = ? ORDER BY name',
-                [productId]
-            );
-        }
+    /** A categoria é só um nome: a que ainda não existe é criada. */
+    async categoryId(sessionId, name) {
+        const clean = clip(name, 60);
+        if (!clean) return null;
+        const row = await db.get('SELECT id FROM catalog_categories WHERE session_id = ? AND lower(name) = lower(?)', [sessionId, clean]);
+        if (row) return row.id;
+        const id = randomUUID();
+        await db.run('INSERT INTO catalog_categories (id, session_id, name, display_order) VALUES (?, ?, ?, (SELECT COUNT(*) FROM catalog_categories WHERE session_id = ?))', [
+            id, sessionId, clean, sessionId
+        ]);
+        return id;
+    }
+
+    async addProduct(sessionId, { name, description, price, category }) {
+        const product = { id: randomUUID(), name: clip(name, 120), price: parsePrice(price) };
+        if (!product.name) throw fail(400, 'Escreva o nome do produto ou serviço.');
+        const { n } = await db.get('SELECT COUNT(*) AS n FROM catalog_products WHERE session_id = ?', [sessionId]);
+        if (n >= MAX_PRODUCTS) throw fail(400, `O catálogo aceita até ${MAX_PRODUCTS} itens.`);
+        await db.run('INSERT INTO catalog_products (id, session_id, category_id, name, description, price, display_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+            product.id, sessionId, await this.categoryId(sessionId, category), product.name, clip(description, 300), product.price, n, Date.now()
+        ]);
         return product;
     }
 
-    async addProduct(sessionId, { name, description, price, category_id, image_url }) {
-        const id = genId();
-        const now = Date.now();
-        const maxOrder = await db.get(
-            'SELECT MAX(display_order) as max_order FROM catalog_products WHERE session_id = ?',
-            [sessionId]
-        );
-        const order = (maxOrder?.max_order ?? -1) + 1;
-
-        await db.run(
-            `INSERT INTO catalog_products (id, session_id, category_id, name, description, price, image_url, display_order, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [id, sessionId, category_id || null, name, description || '', price, image_url || null, order, now]
-        );
-        return { id, session_id: sessionId, category_id, name, description, price, image_url, is_available: 1, display_order: order, created_at: now };
+    async updateProduct(sessionId, id, data) {
+        const changes = {};
+        if (data.name !== undefined) changes.name = clip(data.name, 120);
+        if (changes.name === '') throw fail(400, 'Escreva o nome do produto ou serviço.');
+        if (data.description !== undefined) changes.description = clip(data.description, 300);
+        if (data.price !== undefined) changes.price = parsePrice(data.price);
+        if (data.category !== undefined) changes.category_id = await this.categoryId(sessionId, data.category);
+        if (data.available !== undefined) changes.is_available = data.available ? 1 : 0;
+        const fields = Object.keys(changes);
+        if (!fields.length) return;
+        const { changes: done } = await db.run(`UPDATE catalog_products SET ${fields.map((f) => `${f} = ?`).join(', ')} WHERE id = ? AND session_id = ?`, [...Object.values(changes), id, sessionId]);
+        if (!done) throw fail(404, 'Produto não encontrado.');
     }
 
-    async updateProduct(productId, data) {
-        const fields = [];
-        const values = [];
-        const allowed = ['name', 'description', 'price', 'category_id', 'image_url', 'display_order'];
-        for (const key of allowed) {
-            if (data[key] !== undefined) { fields.push(`${key} = ?`); values.push(data[key]); }
-        }
-        if (data.is_available !== undefined) { fields.push('is_available = ?'); values.push(data.is_available ? 1 : 0); }
-
-        if (fields.length === 0) return;
-        values.push(productId);
-        await db.run(`UPDATE catalog_products SET ${fields.join(', ')} WHERE id = ?`, values);
+    async deleteProduct(sessionId, id) {
+        const { changes } = await db.run('DELETE FROM catalog_products WHERE id = ? AND session_id = ?', [id, sessionId]);
+        if (changes) await db.run('DELETE FROM catalog_variations WHERE product_id = ?', [id]);
     }
 
-    async toggleAvailability(productId) {
-        await db.run('UPDATE catalog_products SET is_available = CASE WHEN is_available = 1 THEN 0 ELSE 1 END WHERE id = ?', [productId]);
-        return db.get('SELECT * FROM catalog_products WHERE id = ?', [productId]);
-    }
-
-    async deleteProduct(productId) {
-        await db.run('DELETE FROM catalog_variations WHERE product_id = ?', [productId]);
-        await db.run('DELETE FROM catalog_products WHERE id = ?', [productId]);
-    }
-
-    // ─── VARIATIONS ───
-
-    async getVariations(productId) {
-        return db.all('SELECT * FROM catalog_variations WHERE product_id = ? ORDER BY name', [productId]);
-    }
-
-    async addVariation(productId, { name, price_modifier = 0 }) {
-        const id = genId();
-        await db.run(
-            'INSERT INTO catalog_variations (id, product_id, name, price_modifier) VALUES (?, ?, ?, ?)',
-            [id, productId, name, price_modifier]
-        );
-        return { id, product_id: productId, name, price_modifier, is_available: 1 };
-    }
-
-    async updateVariation(variationId, data) {
-        const fields = [];
-        const values = [];
-        if (data.name !== undefined) { fields.push('name = ?'); values.push(data.name); }
-        if (data.price_modifier !== undefined) { fields.push('price_modifier = ?'); values.push(data.price_modifier); }
-        if (data.is_available !== undefined) { fields.push('is_available = ?'); values.push(data.is_available ? 1 : 0); }
-
-        if (fields.length === 0) return;
-        values.push(variationId);
-        await db.run(`UPDATE catalog_variations SET ${fields.join(', ')} WHERE id = ?`, values);
-    }
-
-    async deleteVariation(variationId) {
-        await db.run('DELETE FROM catalog_variations WHERE id = ?', [variationId]);
-    }
-
-    // ─── FORMATTED CATALOG (for bot) ───
-
+    /** O catálogo em texto, como vai para a conversa. */
     async getFormattedCatalog(sessionId) {
-        const categories = await db.all(
-            'SELECT * FROM catalog_categories WHERE session_id = ? AND is_active = 1 ORDER BY display_order',
-            [sessionId]
-        );
-
-        const products = await db.all(
-            `SELECT p.*, c.name as category_name
-             FROM catalog_products p
-             LEFT JOIN catalog_categories c ON p.category_id = c.id
-             WHERE p.session_id = ? AND p.is_available = 1
-             ORDER BY c.display_order, p.display_order`,
-            [sessionId]
-        );
-
-        if (products.length === 0) return null;
-
-        // Load variations for all products
-        const productIds = products.map(p => p.id);
-        let variations = [];
-        if (productIds.length > 0) {
-            const placeholders = productIds.map(() => '?').join(',');
-            variations = await db.all(
-                `SELECT * FROM catalog_variations WHERE product_id IN (${placeholders}) AND is_available = 1 ORDER BY name`,
-                productIds
-            );
-        }
-
-        const varMap = {};
-        for (const v of variations) {
-            if (!varMap[v.product_id]) varMap[v.product_id] = [];
-            varMap[v.product_id].push(v);
-        }
-
-        // Group products by category
-        const grouped = {};
+        const products = (await this.getProducts(sessionId)).filter((p) => p.is_available);
+        if (!products.length) return null;
+        const variations = await db.all('SELECT v.* FROM catalog_variations v JOIN catalog_products p ON p.id = v.product_id WHERE p.session_id = ? AND v.is_available = 1 ORDER BY v.name', [sessionId]);
+        const lines = [];
+        let group = null;
         for (const p of products) {
-            const cat = p.category_name || 'Outros';
-            if (!grouped[cat]) grouped[cat] = [];
-            grouped[cat].push(p);
+            const category = p.category || (products.some((x) => x.category) ? 'Outros' : '');
+            if (category !== group && category) lines.push(`${lines.length ? '\n' : ''}*${category}*`);
+            group = category;
+            const sizes = variations.filter((v) => v.product_id === p.id).map((v) => `${v.name}: ${money(p.price + v.price_modifier)}`);
+            lines.push(sizes.length ? `• ${p.name} (${sizes.join(' | ')})` : `• ${p.name}: ${money(p.price)}`);
+            if (p.description) lines.push(`  _${p.description}_`);
         }
-
-        let text = '';
-        for (const [catName, catProducts] of Object.entries(grouped)) {
-            text += `\n📦 *${catName.toUpperCase()}*\n`;
-            for (const p of catProducts) {
-                const vars = varMap[p.id];
-                if (vars && vars.length > 0) {
-                    const varText = vars.map(v => {
-                        const finalPrice = p.price + v.price_modifier;
-                        return `${v.name}: R$${finalPrice.toFixed(2)}`;
-                    }).join(' | ');
-                    text += `• ${p.name} (${varText})\n`;
-                } else {
-                    text += `• ${p.name} — R$${p.price.toFixed(2)}\n`;
-                }
-                if (p.description) text += `  _${p.description}_\n`;
-            }
-        }
-
-        return text.trim();
+        return lines.join('\n');
     }
 }
 

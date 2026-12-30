@@ -1,429 +1,211 @@
-const crypto = require('crypto');
+/** Sequências: mensagens que saem sozinhas, com intervalo, depois de um gatilho. */
+const { randomUUID } = require('crypto');
 const db = require('../db/database');
 const pacing = require('./pacingService');
+const agentQueue = require('./agent/queue');
+const { fill } = require('../utils/fill');
+
+const TRIGGERS = ['manual', 'NEW_LEAD', 'KEYWORD', 'COLUMN_MOVE', 'INACTIVITY'];
+const MAX_STEPS = 20;
+const MIN_DELAY = 60; // segundos
+const MAX_DELAY = 90 * 86400;
+
+const invalid = (message) => Object.assign(new Error(message), { status: 400 });
+const steps = (sequenceId) => db.all('SELECT * FROM followup_steps WHERE sequence_id = ? ORDER BY step_order', [sequenceId]);
+
+/** delay_min e delay_max: um intervalo sorteado, para as mensagens não saírem sempre na mesma hora. */
+function delayOf(step) {
+    if (step.is_random_delay && step.delay_min && step.delay_max > step.delay_min) {
+        return Math.round((step.delay_min + Math.random() * (step.delay_max - step.delay_min)) * 1000);
+    }
+    return Math.max(step.delay_seconds || 0, MIN_DELAY) * 1000;
+}
 
 class FollowupService {
-    // --- SEQUENCES ---
+    // --- CADASTRO ---
+
     async getSequences(sessionId) {
-        try {
-            const sequences = await db.all(
-                'SELECT * FROM followup_sequences WHERE session_id = ? ORDER BY created_at DESC',
-                [sessionId]
-            );
-            // Fetch steps for each sequence to show summary
-            for (const seq of sequences) {
-                const steps = await db.all(
-                    'SELECT * FROM followup_steps WHERE sequence_id = ? ORDER BY step_order ASC',
-                    [seq.id]
-                );
-                seq.stepsCount = steps.length;
-            }
-            return sequences;
-        } catch (e) {
-            console.error('[Followup] Erro ao buscar sequências:', e);
-            return [];
-        }
+        const rows = await db.all(
+            `SELECT s.*, (SELECT COUNT(*) FROM followup_jobs j WHERE j.sequence_id = s.id AND j.status = 'pending') AS running,
+                (SELECT COUNT(*) FROM followup_jobs j WHERE j.sequence_id = s.id) AS total
+             FROM followup_sequences s WHERE s.session_id = ? ORDER BY s.created_at DESC`,
+            [sessionId]
+        );
+        for (const row of rows) row.steps = await steps(row.id);
+        return rows;
     }
 
-    /** Sequências que a IA pode iniciar por conta própria. */
+    /** Sequências que o Muse pode iniciar por conta própria. */
     getManualSequences(sessionId) {
         return db.all("SELECT id, name FROM followup_sequences WHERE session_id = ? AND is_active = 1 AND lower(trigger_type) = 'manual'", [sessionId]);
     }
 
-    async createSequence(sessionId, name, triggerType = 'manual') {
-        const id = `seq_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-        const now = Date.now();
-        await db.run(
-            'INSERT INTO followup_sequences (id, session_id, name, trigger_type, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [id, sessionId, name, triggerType, 1, now]
-        );
-        return { id, sessionId, name, triggerType, isActive: 1, createdAt: now, stepsCount: 0 };
+    /** Cria ou troca a sequência inteira. Nasce desligada, para o dono conferir antes. */
+    async saveSequence(sessionId, id, input) {
+        const name = String(input?.name || '').trim().slice(0, 80);
+        if (!name) throw invalid('Dê um nome para a sequência.');
+        const trigger = TRIGGERS.includes(input.trigger_type) ? input.trigger_type : 'manual';
+        const value = String(input.trigger_value || '').trim().slice(0, 300);
+        if (trigger === 'KEYWORD' && !value) throw invalid('Escreva ao menos uma palavra que inicia a sequência.');
+        const list = Array.isArray(input.steps) ? input.steps : [];
+        if (!list.length || list.length > MAX_STEPS) throw invalid(`Use de 1 a ${MAX_STEPS} mensagens.`);
+        const clean = list.map((s, i) => {
+            const text = String(s?.message_content || '').trim().slice(0, 3500);
+            if (!text) throw invalid(`A mensagem ${i + 1} está vazia.`);
+            return { text, type: s.message_type === 'pedido' ? 'pedido' : 'text', delay: Math.min(Math.max(Math.round(Number(s.delay_seconds)) || MIN_DELAY, MIN_DELAY), MAX_DELAY) };
+        });
+        if (id) {
+            const { changes } = await db.run('UPDATE followup_sequences SET name = ?, trigger_type = ?, trigger_value = ? WHERE id = ? AND session_id = ?', [name, trigger, value, id, sessionId]);
+            if (!changes) throw Object.assign(new Error('Sequência não encontrada.'), { status: 404 });
+        } else {
+            id = `seq_${randomUUID()}`;
+            await db.run('INSERT INTO followup_sequences (id, session_id, name, trigger_type, trigger_value, is_active, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)', [
+                id, sessionId, name, trigger, value, Date.now()
+            ]);
+        }
+        await db.run('DELETE FROM followup_steps WHERE sequence_id = ?', [id]);
+        for (const [order, step] of clean.entries()) {
+            await db.run('INSERT INTO followup_steps (id, sequence_id, step_order, delay_seconds, message_content, message_type) VALUES (?, ?, ?, ?, ?, ?)', [
+                `step_${randomUUID()}`, id, order, step.delay, step.text, step.type
+            ]);
+        }
+        return id;
     }
 
-    async deleteSequence(sessionId, seqId) {
-        await db.run('DELETE FROM followup_sequences WHERE id = ? AND session_id = ?', [seqId, sessionId]);
-        await db.run('DELETE FROM followup_steps WHERE sequence_id = ?', [seqId]);
-        // Cancel pending jobs
-        await db.run("UPDATE followup_jobs SET status = 'cancelled' WHERE sequence_id = ? AND status = 'pending'", [
-            seqId
-        ]);
-        return true;
+    async toggleSequence(sessionId, id, active) {
+        await db.run('UPDATE followup_sequences SET is_active = ? WHERE id = ? AND session_id = ?', [active ? 1 : 0, id, sessionId]);
+        if (!active) await db.run("UPDATE followup_jobs SET status = 'cancelled' WHERE sequence_id = ? AND session_id = ? AND status = 'pending'", [id, sessionId]);
     }
 
-    async updateSequence(sessionId, seqId, updates) {
-        const sets = [];
-        const values = [];
-        if (updates.name) {
-            sets.push('name = ?');
-            values.push(updates.name);
-        }
-        if (updates.trigger_type) {
-            sets.push('trigger_type = ?');
-            values.push(updates.trigger_type);
-        }
-        if (updates.trigger_value !== undefined) {
-            sets.push('trigger_value = ?');
-            values.push(updates.trigger_value);
-        }
-
-        if (updates.is_active !== undefined) {
-            sets.push('is_active = ?');
-            values.push(updates.is_active ? 1 : 0);
-        }
-
-        if (sets.length === 0) return;
-
-        values.push(sessionId, seqId);
-        await db.run(`UPDATE followup_sequences SET ${sets.join(', ')} WHERE session_id = ? AND id = ?`, values);
-        return { id: seqId, ...updates };
+    async deleteSequence(sessionId, id) {
+        const { changes } = await db.run('DELETE FROM followup_sequences WHERE id = ? AND session_id = ?', [id, sessionId]);
+        if (!changes) return;
+        await db.run('DELETE FROM followup_steps WHERE sequence_id = ?', [id]);
+        await db.run("UPDATE followup_jobs SET status = 'cancelled' WHERE sequence_id = ? AND status = 'pending'", [id]);
     }
 
-    async toggleSequence(sessionId, seqId, isActive) {
-        await db.run('UPDATE followup_sequences SET is_active = ? WHERE id = ? AND session_id = ?', [
-            isActive ? 1 : 0,
-            seqId,
-            sessionId
-        ]);
-        return true;
-    }
+    // --- GATILHOS ---
 
-    // --- AUTOMATION TRIGGERS ---
-    async checkAndEnroll(sessionId, triggerType, triggerValue, leadId, chatId) {
+    async checkAndEnroll(sessionId, trigger, value, leadId, chatId) {
         try {
-            console.log(`[Followup] Verificando gatilhos: ${triggerType} = ${triggerValue} para ${chatId}`);
-
-            if (triggerType === 'KEYWORD') {
-                const userMsg = triggerValue.toLowerCase();
-                const sequences = await db.all(
-                    'SELECT * FROM followup_sequences WHERE session_id = ? AND is_active = 1 AND trigger_type = \'KEYWORD\'',
-                    [sessionId]
-                );
-
-                for (const seq of sequences) {
-                    if (!seq.trigger_value) continue;
-                    
-                    // Suporte a múltiplas palavras-chave separadas por vírgula
-                    const keywords = seq.trigger_value.split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
-                    const matched = keywords.some(k => userMsg.includes(k));
-
-                    if (matched) {
-                        console.log(`[Followup] Palavra-chave matcheou para sequência: ${seq.name}`);
-                        // Verifica se já existe um job pendente para esta sequência e lead
-                        const existing = await db.get(
-                            "SELECT id FROM followup_jobs WHERE sequence_id = ? AND lead_id = ? AND status = 'pending'",
-                            [seq.id, leadId]
-                        );
-
-                        if (!existing) {
-                            await this.enrollLead(sessionId, leadId, chatId, seq.id);
-                        } else {
-                            console.log(`[Followup] Lead já tem um job pendente para a sequência ${seq.name}.`);
-                        }
-                    }
-                }
-                return;
-            }
-
-            let query = 'SELECT * FROM followup_sequences WHERE session_id = ? AND is_active = 1 AND trigger_type = ?';
-            const params = [sessionId, triggerType];
-
-            // Filter by value if applicable (e.g. specific tag or column)
-            if (triggerValue) {
-                query += " AND (trigger_value = ? OR trigger_value IS NULL OR trigger_value = '')";
-                params.push(triggerValue);
-            } else {
-                // For global triggers like NEW_LEAD without specific value requirement
-                query += " AND (trigger_value IS NULL OR trigger_value = '')";
-            }
-
-            const sequences = await db.all(query, params);
-
-            if (sequences.length === 0) return;
-
-            console.log(`[Followup] Encontradas ${sequences.length} sequências para o gatilho.`);
-
+            const sequences = await db.all('SELECT * FROM followup_sequences WHERE session_id = ? AND is_active = 1 AND trigger_type = ?', [sessionId, trigger]);
             for (const seq of sequences) {
-                // Check if already enrolled (prevent duplicates)
-                const existing = await db.get(
-                    "SELECT id FROM followup_jobs WHERE sequence_id = ? AND lead_id = ? AND (status = 'pending' OR status = 'completed')",
-                    [seq.id, leadId]
-                );
-
-                if (!existing) {
-                    await this.enrollLead(sessionId, leadId, chatId, seq.id);
-                } else {
-                    console.log(`[Followup] Lead já inscrito/completado na sequência ${seq.name}. Ignorando.`);
-                }
+                const wanted = seq.trigger_value || '';
+                if (trigger === 'KEYWORD') {
+                    const text = String(value || '').toLowerCase();
+                    const words = wanted.split(',').map((w) => w.trim().toLowerCase()).filter(Boolean);
+                    if (!words.some((w) => text.includes(w))) continue;
+                } else if (wanted && wanted !== value) continue;
+                // Palavra-chave pode recomeçar depois de terminar; os outros gatilhos valem uma vez por contato.
+                const repeat = trigger === 'KEYWORD' ? "status = 'pending'" : "status IN ('pending', 'completed')";
+                if (await db.get(`SELECT 1 FROM followup_jobs WHERE sequence_id = ? AND lead_id = ? AND ${repeat}`, [seq.id, leadId])) continue;
+                await this.enrollLead(sessionId, leadId, chatId, seq.id).catch((err) => console.error('[Sequência]', err.message));
             }
-        } catch (e) {
-            console.error('[Followup] Erro no checkAndEnroll:', e);
+        } catch (err) {
+            console.error('[Sequência] Gatilho:', err.message);
         }
     }
 
-    // --- STEPS ---
-    async getSteps(seqId) {
-        return await db.all('SELECT * FROM followup_steps WHERE sequence_id = ? ORDER BY step_order ASC', [seqId]);
-    }
-
-    async updateSteps(seqId, steps) {
-        // Full replace strategy for simplicity
-        await db.run('DELETE FROM followup_steps WHERE sequence_id = ?', [seqId]);
- 
-        for (let i = 0; i < steps.length; i++) {
-            const step = steps[i];
-            const id = `step_${crypto.randomUUID()}`;
-            await db.run(
-                'INSERT INTO followup_steps (id, sequence_id, step_order, delay_seconds, delay_min, delay_max, is_random_delay, message_content, message_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [
-                    id, 
-                    seqId, 
-                    i, 
-                    step.delay_seconds || 60, 
-                    step.delay_min || null, 
-                    step.delay_max || null, 
-                    step.is_random_delay || 0,
-                    step.message_content, 
-                    step.message_type || 'text'
-                ]
-            );
-        }
-        return await this.getSteps(seqId);
-    }
-
-    // --- JOBS & ENGINE ---
-    async enrollLead(sessionId, leadId, chatId, seqId, initialRunAt = null) {
-        // Check if sequence exists and has steps
-        const sequence = await db.get('SELECT * FROM followup_sequences WHERE id = ? AND session_id = ?', [seqId, sessionId]);
-        if (!sequence) throw new Error('Sequência não encontrada');
-        if (!sequence.is_active) throw new Error('Sequência inativa');
-
-        const steps = await this.getSteps(seqId);
-        if (steps.length === 0) throw new Error('Sequência sem passos configurados');
-
-        const firstStep = steps[0];
-
-        const now = Date.now();
-        // If initialRunAt is provided, use it (for Recovery immediate run). Otherwise calculate standard delay.
-        const nextRunAt = initialRunAt || (now + firstStep.delay_seconds * 1000);
-
-        const jobId = `job_${crypto.randomUUID()}`;
-
+    async enrollLead(sessionId, leadId, chatId, sequenceId, runAt = null) {
+        const sequence = await db.get('SELECT * FROM followup_sequences WHERE id = ? AND session_id = ?', [sequenceId, sessionId]);
+        if (!sequence) throw Object.assign(new Error('Sequência não encontrada.'), { status: 404 });
+        if (!sequence.is_active) throw invalid('Ligue a sequência antes de usá-la.');
+        const [first] = await steps(sequenceId);
+        if (!first) throw invalid('Esta sequência não tem mensagens.');
+        const id = `job_${randomUUID()}`;
         await db.run(
-            'INSERT INTO followup_jobs (id, lead_id, sequence_id, session_id, chat_id, current_step_order, next_run_at, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [jobId, leadId, seqId, sessionId, chatId, 0, nextRunAt, 'pending', now]
+            "INSERT INTO followup_jobs (id, lead_id, sequence_id, session_id, chat_id, current_step_order, next_run_at, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+            [id, leadId, sequenceId, sessionId, chatId, first.step_order, runAt || Date.now() + delayOf(first), Date.now()]
         );
-
-        console.log(`[Followup] Lead ${chatId} inscrito na sequência ${sequence.name}.`);
-        return jobId;
+        return id;
     }
 
-    // This method should be called periodically (e.g., every 30s)
-    async processJobs(chatService, sessionManager) {
-        // Um lote pode passar de 30s; sem a trava, o ciclo seguinte reenviava as mesmas mensagens.
-        if (this.processing) return;
-        this.processing = true;
-        try {
-            const now = Date.now();
-            // Find pending jobs that fit the time
-            const jobs = await db.all(
-                "SELECT * FROM followup_jobs WHERE status = 'pending' AND next_run_at <= ? LIMIT 20",
-                [now]
-            );
-
-            if (jobs.length > 0) {
-                console.log(`[Followup] Processando ${jobs.length} jobs...`);
-            }
-
-            for (const job of jobs) {
-                await this.executeJob(job, chatService, sessionManager);
-            }
-
-            // --- RECOVERY MODE SCHEDULER ---
-            // Run inactive check (only if there are no pending jobs for potential leads)
-            await this.processRecovery(chatService);
-        } catch (e) {
-            console.error('[Followup] Erro no processamento de jobs:', e);
-        } finally {
-            this.processing = false;
-        }
+    /** Tira um contato de uma sequência em andamento. */
+    unenroll(sessionId, chatId, sequenceId) {
+        return db.run("UPDATE followup_jobs SET status = 'cancelled' WHERE session_id = ? AND chat_id = ? AND sequence_id = ? AND status = 'pending'", [sessionId, chatId, sequenceId]);
     }
 
-    // --- RECOVERY LOGIC ---
-    async cancelRecovery(sessionId, chatId) {
-        // Cancel all pending jobs for this chat in recovery sequences
-        await db.run(
-            `UPDATE followup_jobs 
-             SET status = 'cancelled' 
-             WHERE session_id = ? AND chat_id = ? AND status = 'pending' 
+    /** A pessoa voltou a falar: não faz sentido continuar perguntando se ela ainda está por aí. */
+    cancelRecovery(sessionId, chatId) {
+        return db.run(
+            `UPDATE followup_jobs SET status = 'cancelled' WHERE session_id = ? AND chat_id = ? AND status = 'pending'
              AND sequence_id IN (SELECT id FROM followup_sequences WHERE trigger_type = 'INACTIVITY')`,
             [sessionId, chatId]
         );
     }
 
-    async processRecovery(chatService) {
-        // This is complex. We need to find leads that:
-        // 1. Last msg was from BOT
-        // 2. Are NOT 'closed'
-        // 3. Have passed the inactivity threshold of the recovery sequence
-        // 4. Are NOT already enrolled in a recovery sequence
+    // --- ENVIO ---
 
-        const sequences = await db.all(
-            "SELECT * FROM followup_sequences WHERE trigger_type = 'INACTIVITY' AND is_active = 1"
-        );
+    async processJobs(chatService, sessionManager) {
+        // Um lote pode passar do ciclo; sem a trava, o seguinte reenviaria as mesmas mensagens.
+        if (this.processing) return;
+        this.processing = true;
+        try {
+            const due = await db.all("SELECT * FROM followup_jobs WHERE status = 'pending' AND next_run_at <= ? ORDER BY next_run_at LIMIT 20", [Date.now()]);
+            for (const job of due) await this.executeJob(job, chatService, sessionManager);
+            await this.processRecovery();
+        } catch (err) {
+            console.error('[Sequência]', err.message);
+        } finally {
+            this.processing = false;
+        }
+    }
 
-        for (const seq of sequences) {
-            // Get first step delay to calculate threshold
-            const steps = await this.getSteps(seq.id);
-            if (steps.length === 0) continue;
-
-            const firstStep = steps[0];
-            const thresholdMs = firstStep.delay_seconds * 1000;
-            const cutoffTime = Date.now() - thresholdMs;
-
-            // Find candidates
-            const candidates = await db.all(
-                `SELECT * FROM leads 
-                 WHERE session_id = ? 
-                 AND last_message_from = 'bot' 
-                 AND status NOT LIKE 'closed%'
-                 AND COALESCE(opted_out, 0) = 0
-                 AND COALESCE(bot_paused, 0) = 0
-                 AND last_update <= ? 
+    /** Quem parou de responder: o Muse falou por último e o silêncio passou do primeiro intervalo. */
+    async processRecovery(now = Date.now()) {
+        for (const seq of await db.all("SELECT * FROM followup_sequences WHERE trigger_type = 'INACTIVITY' AND is_active = 1")) {
+            const [first] = await steps(seq.id);
+            if (!first) continue;
+            const quiet = await db.all(
+                `SELECT * FROM leads WHERE session_id = ? AND last_message_from = 'bot' AND last_update <= ?
+                 AND COALESCE(opted_out, 0) = 0 AND COALESCE(bot_paused, 0) = 0
+                 AND status NOT IN (SELECT id FROM kanban_columns WHERE session_id = leads.session_id AND kind IN ('ganho', 'perdido'))
+                 AND status != 'archived'
                  AND NOT EXISTS (
-                    -- Uma recuperação por silêncio: só recomeça depois que o cliente voltar a falar.
-                    SELECT 1 FROM followup_jobs j
-                    WHERE j.lead_id = leads.id AND j.sequence_id = ?
-                    AND j.created_at >= COALESCE((
+                    -- Uma recuperação por silêncio: só recomeça depois que a pessoa voltar a falar.
+                    SELECT 1 FROM followup_jobs j WHERE j.lead_id = leads.id AND j.sequence_id = ? AND j.created_at >= COALESCE((
                         SELECT MAX(m.timestamp) FROM messages m
-                        WHERE m.session_id = leads.session_id AND m.chat_id = leads.chat_id AND m.role = 'user'), 0)
-                 )`,
-                [seq.session_id, cutoffTime, seq.id]
+                        WHERE m.session_id = leads.session_id AND m.chat_id = leads.chat_id AND m.role = 'user'), 0))
+                 LIMIT 100`,
+                [seq.session_id, now - Math.max(first.delay_seconds, MIN_DELAY) * 1000, seq.id]
             );
-
-            if (candidates.length > 0) {
-                console.log(
-                    `[Followup] Encontrados ${candidates.length} candidatos para recuperação (Seq: ${seq.name})`
-                );
-                for (const lead of candidates) {
-                    // Pass Date.now() to run IMMEDIATELY because they are already late (past threshold)
-                    await this.enrollLead(lead.session_id, lead.id, lead.chat_id, seq.id, Date.now());
-                }
-            }
+            for (const lead of quiet) await this.enrollLead(lead.session_id, lead.id, lead.chat_id, seq.id, now);
         }
     }
 
     async executeJob(job, chatService, sessionManager) {
+        const update = (fields) =>
+            db.run(`UPDATE followup_jobs SET ${Object.keys(fields).map((k) => `${k} = ?`).join(', ')} WHERE id = ? AND status = 'pending'`, [...Object.values(fields), job.id]);
         try {
-            const connection = sessionManager.getSession(job.session_id)?.connection;
-            if (!connection?.isConnected) {
-                // WhatsApp fora do ar: adia em vez de descartar a sequência.
-                await db.run('UPDATE followup_jobs SET next_run_at = ? WHERE id = ?', [Date.now() + 60000, job.id]);
-                return;
-            }
+            const session = sessionManager.getSession(job.session_id);
+            // WhatsApp fora do ar: adia em vez de descartar a sequência.
+            if (!session?.connection.isConnected) return void (await update({ next_run_at: Date.now() + 60000 }));
             const fresh = await db.get('SELECT status FROM followup_jobs WHERE id = ?', [job.id]);
             if (fresh?.status !== 'pending') return; // cancelado enquanto esperava na fila
 
-            const steps = await this.getSteps(job.sequence_id);
-            const currentStep = steps.find((s) => s.step_order === job.current_step_order);
-
-            if (!currentStep) {
-                // Step sequence mismatch (maybe step failed), mark complete
-                await db.run("UPDATE followup_jobs SET status = 'completed' WHERE id = ?", [job.id]);
-                return;
-            }
+            const all = await steps(job.sequence_id);
+            const step = all.find((s) => s.step_order === job.current_step_order);
+            const lead = await db.get('SELECT * FROM leads WHERE session_id = ? AND chat_id = ?', [job.session_id, job.chat_id]);
+            if (!step || !lead || lead.opted_out) return void (await update({ status: step && lead ? 'cancelled' : 'completed' }));
 
             const live = await pacing.isLive(job.session_id, job.chat_id);
             if (!live) {
-                const gate = await pacing.check(job.session_id, sessionManager.getSession(job.session_id).config);
-                if (!gate.ok) {
-                    await db.run('UPDATE followup_jobs SET next_run_at = ? WHERE id = ?', [gate.until + Math.floor(Math.random() * 300000), job.id]);
-                    return;
-                }
+                const gate = await pacing.check(job.session_id, session.config);
+                if (!gate.ok) return void (await update({ next_run_at: gate.until + Math.floor(Math.random() * 300000) }));
             }
-
-            // 1. Send Message
-            console.log(
-                `[Followup] Enviando mensagem para ${job.chat_id} (Seq: ${job.sequence_id}, Step: ${job.current_step_order})`
-            );
- 
-            // Simulação de Presença (Humanização)
-            const session = sessionManager.getSession(job.session_id);
-            if (session && session.connection) {
-                const sock = session.connection.getSocket();
-                if (sock) {
-                    const presenceType = currentStep.message_type === 'audio' ? 'recording' : 'composing';
-                    await sock.sendPresenceUpdate(presenceType, job.chat_id);
-                    // Pequeno delay para a pessoa ver o status por 2~5 segundos
-                    await new Promise(r => setTimeout(r, 2000 + Math.random() * 3000));
-                }
-            }
- 
-            // Basic variable replacement
-            let content = currentStep.message_content || '';
-            const lead = await db.get('SELECT name FROM leads WHERE chat_id = ? AND session_id = ?', [
-                job.chat_id,
-                job.session_id
-            ]);
-            const leadName = lead ? lead.name || 'Cliente' : 'Cliente';
-            content = content.replace(/{name}/g, leadName).replace(/{nome}/g, leadName);
- 
-            // Enviar via ChatService (suporta mídias)
-            const msgOptions = {
-                ptt: currentStep.message_type === 'audio',
-                caption: currentStep.message_type !== 'text' ? content : undefined
-            };
-            
-            await chatService.sendMessage(
-                job.session_id, 
-                job.chat_id, 
-                currentStep.message_type === 'text' ? content : content || currentStep.message_content, 
-                currentStep.message_type || 'text', 
-                msgOptions, 
-                sessionManager
-            );
- 
-            if (session && session.connection) {
-                const sock = session.connection.getSocket();
-                if (sock) await sock.sendPresenceUpdate('paused', job.chat_id);
-            }
- 
+            const text = fill(step.message_content, { name: lead.name, phone: job.chat_id.split('@')[0] });
+            if (step.message_type === 'pedido') await agentQueue.openTask(job.session_id, job.chat_id, text, { direct: true });
+            else await chatService.sendText(job.session_id, job.chat_id, text, 'sistema', sessionManager);
             if (!live) await pacing.record(job.session_id);
 
-            // 2. Schedule Next Step
-            const nextStepOrder = job.current_step_order + 1;
-            const nextStep = steps.find((s) => s.step_order === nextStepOrder);
- 
-            if (nextStep) {
-                const now = Date.now();
-                let delay = nextStep.delay_seconds * 1000;
-                
-                // Lógica de Delay Randômico
-                if (nextStep.is_random_delay && nextStep.delay_min && nextStep.delay_max) {
-                    const min = nextStep.delay_min * 1000;
-                    const max = nextStep.delay_max * 1000;
-                    delay = Math.floor(Math.random() * (max - min + 1) + min);
-                    console.log(`[Followup] Delay randômico aplicado: ${delay / 1000}s`);
-                }
- 
-                const nextRunAt = now + delay;
-                await db.run(
-                    "UPDATE followup_jobs SET current_step_order = ?, next_run_at = ?, status = 'pending' WHERE id = ?",
-                    [nextStepOrder, nextRunAt, job.id]
-                );
-                console.log(`[Followup] Próximo passo agendado para ${job.chat_id}`);
-            } else {
-                // No more steps, complete
-                await db.run("UPDATE followup_jobs SET status = 'completed', next_run_at = NULL WHERE id = ?", [
-                    job.id
-                ]);
-                console.log(`[Followup] Sequência finalizada para ${job.chat_id}`);
-            }
-        } catch (e) {
-            console.error(`[Followup] Falha no job ${job.id}:`, e);
-            // Optionally mark as failed or retry? For now, failed.
-            await db.run("UPDATE followup_jobs SET status = 'failed' WHERE id = ?", [job.id]);
+            const next = all.find((s) => s.step_order > job.current_step_order);
+            await update(next ? { current_step_order: next.step_order, next_run_at: Date.now() + delayOf(next) } : { status: 'completed' });
+        } catch (err) {
+            console.error('[Sequência] Envio:', err.message);
+            await update(err.status === 503 ? { next_run_at: Date.now() + 60000 } : { status: 'failed' });
         }
     }
 }
 
 module.exports = new FollowupService();
+module.exports.TRIGGERS = TRIGGERS;

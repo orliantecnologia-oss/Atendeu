@@ -1,16 +1,19 @@
 /**
- * Comandos que a IA anexa à resposta, como [[ADD_CART: id=abc, qty=2]].
- * A extração acontece antes de qualquer limpeza de Markdown: a limpeza apagava os "_"
- * e nenhum comando com sublinhado (ADD_CART, MOVE_LEAD, PAUSE_BOT...) era reconhecido.
+ * Comandos que o Muse anexa à resposta, como [[ADD_CART: id=abc, qty=2]].
+ * A extração vem antes da limpeza de Markdown, que apagaria os "_" dos nomes.
  */
 const SCHEMAS = {
     AGENDAR: ['data', 'hora', 'nome', 'cpf', 'endereco', 'servico'],
+    CONFIRMAR_AGENDAMENTO: [],
+    CANCELAR_AGENDAMENTO: ['data', 'hora'],
+    RETOMAR: ['data', 'hora', 'motivo'],
+    OUVI: ['id', 'text'],
     ADD_CART: ['id', 'qty'],
     REMOVE_CART: ['nome'],
     CONFIRM_ORDER: ['address', 'payment'],
     CANCEL_ORDER: [],
     MOVE_LEAD: ['col_id'],
-    UPDATE_LEAD: ['name', 'email', 'temp', 'summary'],
+    UPDATE_LEAD: ['name', 'email', 'temp', 'summary', 'value'],
     TAG: ['action', 'name'],
     SENTIMENT: ['sentiment'],
     ENROLL: ['seq_id'],

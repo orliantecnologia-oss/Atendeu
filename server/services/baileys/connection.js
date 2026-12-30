@@ -5,6 +5,7 @@ const QRCode = require('qrcode');
 const webhookDispatcher = require('../webhookDispatcher');
 const { DATA_DIR } = require('../../config');
 const { proxyAgent } = require('../../utils/proxy');
+const pulse = require('../../utils/pulse');
 
 const BACKOFF_MS = [1000, 2000, 5000, 10000, 15000, 20000, 30000];
 const MAX_ATTEMPTS = 10;
@@ -35,13 +36,12 @@ function sentAt(msg) {
     return seconds > 0 ? Math.min(seconds * 1000, Date.now()) : Date.now();
 }
 
+// Recibo do WhatsApp -> 1 enviada, 2 entregue, 3 lida; 0 não saiu.
+const RECEIPT = { 0: 0, 2: 1, 3: 2, 4: 3, 5: 3 };
+
 class BaileysConnection {
-    /**
-     * @param {{ emit: Function }} io
-     * @param {{ onMessage: Function, onManualReply: Function, onLoggedOut?: Function }} handlers
-     */
-    constructor(io, handlers, sessionId, getConfig) {
-        this.io = io;
+    /** @param {{ onMessage: Function, onManualReply: Function, onReceipt?: Function, onLoggedOut?: Function }} handlers */
+    constructor(handlers, sessionId, getConfig) {
         this.handlers = handlers;
         this.sessionId = sessionId;
         this.getConfig = getConfig;
@@ -132,6 +132,7 @@ class BaileysConnection {
             sock.ev.on('messages.upsert', (event) => {
                 if (sock === this.sock) this.onMessages(sock, event);
             });
+            sock.ev.on('messages.update', (updates) => this.onReceipts(updates));
         } finally {
             this.starting = false;
         }
@@ -153,8 +154,7 @@ class BaileysConnection {
                 .then((url) => {
                     if (this.stopped || this.isConnected) return;
                     this.qrCode = url;
-                    this.io.emit('qr', { sessionId: this.sessionId, url });
-                    this.io.emit('status', { sessionId: this.sessionId, connected: false, qr: url });
+                    pulse.bump();
                 })
                 .catch((err) => this.log(`Erro ao gerar QR Code: ${err.message}`));
         }
@@ -167,7 +167,8 @@ class BaileysConnection {
             this.qrCode = null;
             this.pairing = null;
             this.lastError = null;
-            this.io.emit('status', { sessionId: this.sessionId, connected: true, qr: null, user: this.sock.user });
+            this.connectedAt = Date.now();
+            pulse.bump();
         }
 
         if (connection === 'close') {
@@ -176,7 +177,7 @@ class BaileysConnection {
             this.isConnected = false;
             this.caughtUp = false;
             this.qrCode = null;
-            this.io.emit('status', { sessionId: this.sessionId, connected: false, qr: null });
+            pulse.bump();
             if (this.stopped) return;
 
             if (code === DisconnectReason.restartRequired) {
@@ -214,7 +215,7 @@ class BaileysConnection {
     fail(error) {
         this.log(error);
         this.lastError = error;
-        this.io.emit('status', { sessionId: this.sessionId, connected: false, qr: null, error });
+        pulse.bump();
     }
 
     /**
@@ -236,6 +237,7 @@ class BaileysConnection {
         if (!this.qrCode) throw httpError(504, this.lastError || 'O WhatsApp não respondeu. Confira a internet desta máquina e tente de novo.');
         const code = await this.sock.requestPairingCode(phone);
         this.pairing = { code: `${code.slice(0, 4)}-${code.slice(4)}`, phone };
+        pulse.bump();
         return this.pairing.code;
     }
 
@@ -247,6 +249,15 @@ class BaileysConnection {
             if (type !== 'notify' && Date.now() - sentAt(msg) > MAX_AGE_MS) continue;
             const handler = msg.key.fromMe ? this.handlers.onManualReply : this.handlers.onMessage;
             this.inOrder(jid, () => handler(sock, msg));
+        }
+    }
+
+    /** Entregue, lida ou recusada: é o WhatsApp que conta, algum tempo depois do envio. */
+    onReceipts(updates) {
+        for (const { key, update } of updates) {
+            const receipt = RECEIPT[update?.status];
+            if (!key?.fromMe || !key.id || receipt === undefined) continue;
+            Promise.resolve(this.handlers.onReceipt?.(key.id, receipt)).catch((err) => this.log(`Recibo não gravado: ${err.message}`));
         }
     }
 
@@ -298,6 +309,7 @@ class BaileysConnection {
         this.closeSocket();
         this.qrCode = null;
         this.pairing = null;
+        pulse.bump();
     }
 
     /** Desvincula o aparelho e apaga as credenciais. */

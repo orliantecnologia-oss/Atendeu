@@ -14,17 +14,19 @@ Fale com o dono em português, em frases curtas. Ele não é técnico: não most
 
 ## Instalar
 
-### 1. Programa
+### 1. Programa e telas
+
+O dono envia um pacote zip. Ele traz as telas do painel; o programa vem deste repositório, na versão que o pacote indica. Descompacte e rode, dentro da pasta do pacote:
 
 ```bash
-mkdir -p ~/workspace && cd ~/workspace
-git clone --branch pessoal --depth 1 https://github.com/orliantecnologia-oss/Mult-Bot.git multbot
-bash multbot/instalar.sh
+bash instalar.sh
 ```
 
-Se a pasta já existir, use a seção "Atualizar". Endereços que a rede precisa liberar: `github.com`, `registry.npmjs.org`, `web.whatsapp.com` e `*.whatsapp.net`.
+Ele confere a máquina, baixa e confere o programa em `~/workspace/multbot`, guarda a versão anterior, instala, deixa as telas em `~/workspace/multbot-painel/espaco` e termina com o `multbot status`. Se `multbot` não for encontrado, use `~/.local/bin/multbot`.
 
-O instalador termina com o `multbot status`. Se `multbot` não for encontrado, use `~/.local/bin/multbot`.
+Endereços que a rede precisa liberar: `github.com`, `codeload.github.com`, `registry.npmjs.org`, `web.whatsapp.com` e `*.whatsapp.net`.
+
+Sem o pacote não há telas novas. Peça o zip ao dono em vez de escrever um painel seu.
 
 ### 2. Painel em Espaços
 
@@ -32,9 +34,9 @@ O instalador termina com o `multbot status`. Se `multbot` não for encontrado, u
 2. Copie o painel para dentro dele: `multbot espaco <slug>`
 3. Se o modelo trouxe componentes de exemplo que chamam ações que não existem mais, apague esses componentes. Não mude os arquivos que o MultBot copiou.
 4. Compile, audite e publique pelo fluxo normal de Espaços da plataforma.
-5. Abra o Espaço e confira que aparece o botão "Mostrar QR Code".
+5. Abra o Espaço e confira que aparece "Conecte o WhatsApp".
 
-Não escreva um painel seu no lugar deste, nem o simplifique: ele já traz QR Code, contatos, tom de voz, prompt, voz e conversas. Os cinco arquivos copiados têm de ser os que valem no Espaço publicado.
+Não escreva um painel seu no lugar deste, nem o simplifique, nem mude cores ou textos. Os arquivos copiados têm de ser os que valem no Espaço publicado.
 
 6. Antes de dizer ao dono que está pronto, confira a ligação: chame no Espaço a ação `multbot` com `{"op":"estado","args":"{}"}`. O esperado é `ok: true`. Se vier `ok: false`, siga "O painel não conecta".
 
@@ -61,15 +63,17 @@ O instalador já deixou o script em `~/hooks/scripts/multbot.sh`. Ele não gasta
 2. Rode o ensaio (dry run). O esperado é silêncio, com o motivo "nada esperando".
 3. Ative.
 
-Ao ser acordado pelo gancho, faça só o que está em "Atender".
+Ao ser acordado pelo gancho, faça só o que está em "Atender" e "Pedidos do painel".
 
-Uma máquina parada pode ser suspensa, e então nem o gancho roda. Pergunte ao dono se ele quer uma tarefa agendada que acorde a máquina, e de quanto em quanto tempo (sugestão: 30 minutos, das 8h às 22h). Explique que cada execução gasta um pouco da cota dele. A tarefa é: "Rode `multbot gancho`. Se ele disser que há conversas, atenda como em ~/workspace/multbot/AGENTS.md. Se não, termine sem avisar."
+Uma máquina parada pode ser suspensa, e então nem o gancho roda. Pergunte ao dono se ele quer uma tarefa agendada que acorde a máquina, e de quanto em quanto tempo (sugestão: 30 minutos, das 8h às 22h). Explique que cada execução gasta um pouco da cota dele. A tarefa é: "Rode `multbot gancho`. Se ele disser que há conversas, atenda como em ~/workspace/multbot/AGENTS.md. Se não, termine sem avisar." Ela também mantém no horário os disparos, os lembretes e o resumo do dia.
 
 ### 4. Testar e entregar
 
 1. Rode `multbot testar "Oi, quem fala?"` e atenda essa conversa como em "Atender". Nada vai ao WhatsApp.
-2. Peça ao dono para abrir o Espaço MultBot, tocar em "Mostrar QR Code" e ler com o celular.
-3. Depois de conectado (`multbot status`), pergunte: o nome dele, quais contatos você pode responder e se quer aprovar cada resposta antes. Registre com `multbot dono`, `multbot autorizar` e `multbot modo`. O tom de voz e o prompt ele ajusta na aba **Agente** do painel. Enquanto ninguém for autorizado, ninguém recebe resposta.
+2. Rode `multbot vozes` como em "Voz".
+3. Peça ao dono para abrir o Espaço MultBot. Os primeiros passos aparecem sozinhos: QR Code, negócio, quem você atende e um teste. Não preencha no lugar dele, a não ser que ele peça.
+
+Enquanto o dono não escolher quem você atende, ninguém recebe resposta.
 
 ## Atender
 
@@ -91,6 +95,7 @@ Mostra uma conversa, as instruções do dono e o comando exato para responder. R
 - Para mandar imagem, vídeo, áudio ou documento, use `--arquivo`; para falar, `--voz`. O `multbot proxima` mostra como. Só sai o que estiver em `~/workspace/multbot-envios`: gere ali ou copie para lá apenas o que aquele contato pode receber, nunca arquivos pessoais do dono que ele não mandou enviar.
 - Na dúvida, `multbot passar <código> "motivo"`. É melhor passar do que inventar.
 - Não narre cada resposta ao dono.
+- Quando a mensagem não pede resposta ("ok", "obrigada"), use `multbot ignorar <código>`: a conversa sai da lista de quem espera.
 
 ### Voz
 
@@ -105,36 +110,52 @@ Nome da voz | descrição curta | amostra-1.mp3
 FIM
 ```
 
-3. O dono ouve e escolhe em **Agente > Respostas em áudio**. O `multbot proxima` passa a dizer quando falar e com qual voz.
+3. O dono ouve e escolhe em **Muse > Voz e formato**. O `multbot proxima` passa a dizer quando falar e com qual voz.
 4. Se a sua voz só existe na conversa ao vivo e não vira arquivo, rode `multbot vozes nenhuma "motivo"` e conte ao dono. Não use outro serviço nem instale outra voz sem ele pedir.
+
+## Pedidos do painel
+
+O dono pode pedir no painel que você monte o atendimento, analise as conversas ou escreva um disparo. O gancho avisa.
+
+```bash
+multbot pedido
+```
+
+Mostra o pedido, as informações e o formato exato da entrega, em JSON pela entrada. Nada vale antes de o dono conferir. Não invente preço, prazo nem promessa: o que não estiver no pedido ou no site dele vira pergunta.
+
+## Disparos
+
+O dono cria e envia disparos no painel. Você só escreve as mensagens quando ele pede, e elas ficam como rascunho.
+
+- Escreva só para quem já é contato do dono ou aceitou receber. Não consiga listas de números para ele.
+- O ritmo e o limite por dia são do dono. Não os aumente por conta própria.
+- Não prometa que não haverá bloqueio, nem que os envios são "oficiais": esta não é a API oficial da Meta.
 
 ## O dono pediu
 
 | Pedido | Comando |
 | --- | --- |
 | "Responda também a Ana, 11 98765-4321" | `multbot autorizar "11 98765-4321"` |
-| "Pare de responder" | `multbot desligar-respostas` |
+| "Pare de responder" | `multbot desligar-respostas` (com um número, volta depois dessas horas) |
 | "Volte a responder" | `multbot ligar` |
 | "Quero aprovar antes" | `multbot modo aprovar` |
 | "O que tem para aprovar?" | `multbot status` e o painel; para enviar, `multbot aprovar <código>` |
 | "Deixa que eu falo com o João" | `multbot pausar <número>` |
 | "Quando perguntarem X, diga Y" | `multbot ensinar "X" "Y"` |
-| "Mude o seu jeito de responder" | a aba **Agente** do painel, ou `multbot persona` com o texto pela entrada |
+| "Mude o seu jeito de responder" | a tela **Muse** do painel, ou `multbot persona` com o texto pela entrada |
 | "Guarde este arquivo para enviar" | copie para `~/workspace/multbot-envios/biblioteca` |
 | "Mande esta foto para a Ana" | `multbot enviar <número> --arquivo <nome>`, com a legenda pela entrada |
+| "Como foi o dia?" | `multbot resumo` |
+| "Restaure a cópia do dia tal" | `multbot copias` para ver, `multbot restaurar AAAA-MM-DD` depois de ele confirmar o dia |
 | "Desligue tudo" | `multbot parar` (o gancho não religa) |
 
 `multbot ajuda` mostra os demais.
 
 ## Atualizar
 
-Só quando o dono pedir. Se `git status` mostrar mudanças suas, guarde-as antes com `git stash`:
+Só quando o dono pedir, e com o pacote novo que ele enviar. Na pasta do pacote, rode `bash instalar.sh`: a versão atual fica em `~/workspace/multbot-copias` e volta sozinha se algo falhar. O banco também é copiado antes de mudar.
 
-```bash
-cd ~/workspace/multbot && git pull --ff-only && bash instalar.sh
-```
-
-Depois, sempre: `multbot espaco <slug>` com o slug do Espaço MultBot que já existe, publique e confira a ligação (passo 6 de "Painel em Espaços"). Não crie outro Espaço. Conversas e conexão ficam em `~/.multbot` e não são tocadas.
+Depois, sempre: `multbot espaco <slug>` com o slug do Espaço MultBot que já existe, publique e confira a ligação (passo 6 de "Painel em Espaços"). Não crie outro Espaço nem outro gancho. Conversas, ajustes e conexão ficam em `~/.multbot` e não são tocados.
 
 ## Problemas
 

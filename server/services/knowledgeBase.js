@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const { PDFParse } = require('pdf-parse');
 const { DATA_DIR } = require('../config');
 
 const BASE_DIR = path.join(DATA_DIR, 'storage', 'knowledge');
@@ -80,18 +79,16 @@ class KnowledgeBaseService {
     }
 
     async addDocument(sessionId, upload) {
-        // O multer entrega o nome em latin1; sem isso "preços.pdf" vira "preÃ§os.pdf".
-        const { name, file } = this.resolveFile(sessionId, Buffer.from(upload.originalname, 'latin1').toString('utf8'));
+        const { name, file } = this.resolveFile(sessionId, String(upload.name || '').slice(0, 120));
         if (name === TAUGHT) throw Object.assign(new Error('Este nome é reservado. Renomeie o arquivo.'), { status: 400 });
         let text;
-        if (upload.mimetype === 'application/pdf' || /\.pdf$/i.test(name)) {
-            const parser = new PDFParse({ data: upload.buffer });
-            try {
-                text = (await parser.getText()).text;
-            } finally {
-                await parser.destroy();
-            }
-        } else if (/\.(txt|md|csv|json)$/i.test(name) || upload.mimetype.startsWith('text/')) {
+        if (/\.pdf$/i.test(name)) {
+            const { extractText } = await import('unpdf');
+            const pages = await extractText(new Uint8Array(upload.buffer), { mergePages: false }).catch(() => {
+                throw Object.assign(new Error('Não consegui abrir este PDF. Ele pode estar protegido por senha.'), { status: 400 });
+            });
+            text = pages.text.join('\n\n');
+        } else if (/\.(txt|md|csv|json)$/i.test(name)) {
             text = upload.buffer.toString('utf8');
         } else {
             throw Object.assign(new Error('Formato não suportado. Envie PDF, TXT, MD, CSV ou JSON.'), { status: 400 });
@@ -102,7 +99,7 @@ class KnowledgeBaseService {
         fs.writeFileSync(file, upload.buffer);
         fs.writeFileSync(`${file}.txt`, text);
         this.index.delete(sessionId);
-        return { success: true, filename: name, size: upload.size };
+        return name;
     }
 
     /** O original é todo arquivo que tem uma versão extraída "<nome>.txt" ao lado. */

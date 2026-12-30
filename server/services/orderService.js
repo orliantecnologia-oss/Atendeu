@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { publish } = require('./events');
 
 const genId = () => crypto.randomUUID();
+const money = (value) => `R$ ${Number(value).toFixed(2).replace('.', ',')}`;
 
 class OrderService {
     // ─── CART / ACTIVE ORDER ───
@@ -111,13 +112,18 @@ class OrderService {
 
     // ─── LISTINGS ───
 
-    async getOrders(sessionId, { status, limit = 50, offset = 0 } = {}) {
+    async getOrders(sessionId, { status, chatId, limit = 50, offset = 0 } = {}) {
         let sql = 'SELECT * FROM catalog_orders WHERE session_id = ?';
         const params = [sessionId];
 
         if (status) {
             sql += ' AND status = ?';
             params.push(status);
+        }
+
+        if (chatId) {
+            sql += ' AND chat_id = ?';
+            params.push(chatId);
         }
 
         sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
@@ -130,74 +136,21 @@ class OrderService {
         return orders;
     }
 
-    async getOrderStats(sessionId) {
-        const now = Date.now();
-        const dayStart = new Date().setHours(0, 0, 0, 0); // meia-noite local, não UTC
-        const weekStart = now - 7 * 86400000;
-
-        const todayOrders = await db.get(
-            `SELECT COUNT(*) as count, COALESCE(SUM(total), 0) as revenue FROM catalog_orders WHERE session_id = ? AND created_at >= ? AND status != 'cancelled'`,
-            [sessionId, dayStart]
-        );
-
-        const weekOrders = await db.get(
-            `SELECT COUNT(*) as count, COALESCE(SUM(total), 0) as revenue FROM catalog_orders WHERE session_id = ? AND created_at >= ? AND status != 'cancelled'`,
-            [sessionId, weekStart]
-        );
-
-        const pendingCount = await db.get(
-            `SELECT COUNT(*) as count FROM catalog_orders WHERE session_id = ? AND status IN ('pending', 'confirmed', 'preparing')`,
-            [sessionId]
-        );
-
-        return {
-            today: { orders: todayOrders?.count || 0, revenue: todayOrders?.revenue || 0 },
-            week: { orders: weekOrders?.count || 0, revenue: weekOrders?.revenue || 0 },
-            pending: pendingCount?.count || 0,
-            averageTicket: todayOrders?.count > 0 ? (todayOrders.revenue / todayOrders.count) : 0
-        };
-    }
-
     // ─── FORMAT FOR BOT ───
 
     formatOrderSummary(order) {
         if (!order || !order.items || order.items.length === 0) return 'Carrinho vazio.';
 
-        let text = '🛒 *Seu Pedido:*\n';
+        let text = '*Seu pedido:*\n';
         for (const item of order.items) {
             const variation = item.variation_name ? ` (${item.variation_name})` : '';
-            text += `• ${item.quantity}x ${item.product_name}${variation} — R$${(item.unit_price * item.quantity).toFixed(2)}\n`;
+            text += `• ${item.quantity}x ${item.product_name}${variation}: ${money(item.unit_price * item.quantity)}\n`;
         }
-        text += `─────────────────\n`;
         if (order.delivery_fee > 0) {
-            text += `🚗 Taxa de entrega: R$${order.delivery_fee.toFixed(2)}\n`;
+            text += `Taxa de entrega: ${money(order.delivery_fee)}\n`;
         }
-        text += `💰 *Total: R$${order.total.toFixed(2)}*`;
+        text += `*Total: ${money(order.total)}*`;
         return text;
-    }
-
-    getStatusEmoji(status) {
-        const map = {
-            pending: '⏳',
-            confirmed: '✅',
-            preparing: '👨‍🍳',
-            delivering: '🛵',
-            delivered: '📦',
-            cancelled: '❌'
-        };
-        return map[status] || '❓';
-    }
-
-    getStatusLabel(status) {
-        const map = {
-            pending: 'Aguardando confirmação',
-            confirmed: 'Confirmado',
-            preparing: 'Em preparo',
-            delivering: 'Saiu para entrega',
-            delivered: 'Entregue',
-            cancelled: 'Cancelado'
-        };
-        return map[status] || status;
     }
 }
 
