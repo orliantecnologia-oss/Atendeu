@@ -13,10 +13,10 @@ echo 'export default 1;' > "$pacote/espaco/client/src/App.tsx"
 echo 'export const Actions = 1;' > "$pacote/espaco/server/src/actions.ts"
 printf 'const ARQUIVO_DA_CHAVE = "";\nconst CHAVE_EMBUTIDA = "";\n' > "$pacote/espaco/server/src/privileged.ts"
 versao="$(node -p "require('$raiz/server/package.json').version")"
-printf 'versao=%s\ncommit=%s\nrepositorio=%s\n' "$versao" "$(git -C "$raiz" rev-parse HEAD)" "https://github.com/orliantecnologia-oss/Mult-Bot" > "$pacote/VERSAO"
+printf 'versao=%s\ncommit=%s\nrepositorio=%s\n' "$versao" "$(git -C "$raiz" rev-parse HEAD)" "https://github.com/orliantecnologia-oss/Atendeu" > "$pacote/VERSAO"
 
 echo "== por cima da 4.1"
-git clone --quiet --depth 1 --branch pessoal https://github.com/orliantecnologia-oss/Mult-Bot.git "$HOME/workspace/multbot"
+git clone --quiet --depth 1 --branch pessoal https://github.com/orliantecnologia-oss/Atendeu.git "$HOME/workspace/multbot"
 bash "$HOME/workspace/multbot/instalar.sh" >/dev/null
 multbot dono "Dono de Teste" >/dev/null
 multbot persona <<<"Atenda com calma, em nome da Loja de Teste."

@@ -1,9 +1,9 @@
 name: Verificar
 on:
     push:
-        branches: ['produto']
+        branches: ['main', 'produto']
     pull_request:
-        branches: ['produto']
+        branches: ['main', 'produto']
 
 permissions:
     contents: read

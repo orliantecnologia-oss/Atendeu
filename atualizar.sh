@@ -14,6 +14,6 @@ trap 'rm -rf "$pacote"' EXIT
 cp "$raiz/pacote/instalar.sh" "$raiz/pacote/conferir.sh" "$raiz/pacote/INSTALAR.md" "$pacote/"
 cp -R "$telas" "$pacote/espaco"
 printf 'versao=%s\ncommit=%s\nrepositorio=%s\n' "$(node -p 'require(process.argv[1]).version' "$raiz/server/package.json")" \
-  "$(git -C "$raiz" rev-parse HEAD)" "https://github.com/orliantecnologia-oss/Mult-Bot" > "$pacote/VERSAO"
+  "$(git -C "$raiz" rev-parse HEAD)" "https://github.com/orliantecnologia-oss/Atendeu" > "$pacote/VERSAO"
 bash "$pacote/instalar.sh" | sed '/INSTALAR.md do pacote/d'
 echo "Só o programa mudou: o Espaço não precisa ser publicado de novo."
