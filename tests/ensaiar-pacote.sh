@@ -73,6 +73,14 @@ if PATH="$HOME/semcopia:$PATH" bash "$pacote/instalar.sh"; then echo "devia falh
 pgrep -f 'server/index.js' >/dev/null || { echo "ficou desligado"; exit 1; }
 [ ! -f "$HOME/.multbot/parado" ]
 
+echo "== só o programa, com as telas que já estão na máquina"
+git clone --quiet "file://$raiz" "$HOME/versao-nova"
+bash "$HOME/versao-nova/atualizar.sh" | tee /dev/stderr | grep "Só o programa mudou"
+multbot negocio </dev/null | grep "Aberto das 9h"
+conferir multbot-zz9 | grep "Tudo certo"
+multbot demora | grep "Gancho"
+sleep 1
+
 echo "== código trocado não instala"
 sed -i 's/^commit=.*/commit=0000000000000000000000000000000000000000/' "$pacote/VERSAO"
 if bash "$pacote/instalar.sh"; then echo "devia recusar"; exit 1; fi

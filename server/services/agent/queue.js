@@ -7,7 +7,7 @@ const db = require('../../db/database');
 
 const MIN = 60000;
 const LEASE_MS = 4 * MIN; // tempo para o agente ler e escrever antes de a conversa voltar para a fila
-const WAKE_AFTER = [MIN, 5 * MIN, 10 * MIN, 20 * MIN, 40 * MIN]; // espera antes de cada novo aviso; depois, desiste
+const WAKE_AFTER = [MIN, 2 * MIN, 5 * MIN, 15 * MIN, 40 * MIN]; // espera antes de cada novo aviso; depois, desiste
 
 const find = (sessionId, chatId) => db.get('SELECT * FROM agent_queue WHERE session_id = ? AND chat_id = ?', [sessionId, chatId]);
 const byId = (id) => db.get('SELECT * FROM agent_queue WHERE id = ?', [id]);

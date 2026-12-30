@@ -24,7 +24,8 @@ const HELP = `Uso: multbot <comando>
 
 ATENDER
   proxima                     mostra a próxima conversa e como responder
-  aguardar [minutos]          espera chegar uma conversa e a mostra (padrão: 5)
+  aguardar [minutos]          espera chegar uma conversa e a mostra (padrão: 2)
+  demora                      em que etapa o tempo passou nas últimas respostas
   responder <código>          envia a resposta lida da entrada (<<'FIM' ... FIM)
   responder <código> --voz fala.mp3        em áudio de voz; a entrada traz o texto falado
   responder <código> --arquivo foto.jpg    com imagem, vídeo ou documento; a entrada é a legenda
@@ -219,12 +220,17 @@ function createCommands(bridge, operations) {
             return 'Aprendido. Vale já na próxima resposta.';
         },
 
-        async proxima() {
-            const text = await bridge.next();
+        async proxima([flag]) {
+            const text = await bridge.next({ wait: flag === '--aguardando' });
             if (text) return text;
             return { codigo: EMPTY, texto: text === null ? 'Há conversas esperando, mas o WhatsApp está desconectado. Nada a fazer agora.' : 'Nenhuma conversa esperando. Pode parar.' };
         },
-        responder: ([ref], input, attachments) => bridge.answer(ref, input, attachments),
+        async responder([ref], input, attachments) {
+            const result = await bridge.answer(ref, input, attachments);
+            if (result.codigo === 0) result.texto += ' Agora rode "multbot aguardar": ele traz a próxima mensagem assim que chegar.';
+            return result;
+        },
+        demora: async () => bridge.delays(),
         async ignorar([ref]) {
             await bridge.ignore(ref);
             return 'Certo, sem resposta.';

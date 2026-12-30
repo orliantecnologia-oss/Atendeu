@@ -30,7 +30,8 @@ const { executeCommands } = require('./commandExecutor');
 const HUMAN_TRIGGERS = /\b(atendente|humano|falar com (algu[eé]m|uma pessoa)|pessoa (de verdade|real)|gerente|reclama[cç][aã]o|procon)\b/i;
 const SCHEDULING_TRIGGERS = /\b(agend\w*|marcar|remarcar|desmarcar|hor[aá]rios?|consulta|vagas?|dispon[ií]ve\w*)\b/i;
 const HOUR = 3600000;
-const DEBOUNCE_MS = 8000; // cada ida ao Muse gasta a cota dele: vale esperar a pessoa terminar de escrever
+const DEBOUNCE_MS = 3000; // o que chegar enquanto o Muse acorda ainda entra na mesma leitura
+const WAITED_MS = 15000; // depois disso, "digitando" só aumentaria a espera
 const STALE_MS = 24 * HOUR;
 const MANUAL_PAUSE_MS = 2 * HOUR;
 const MAX_ROUNDS_PER_HOUR = 60; // uma por minuto durante uma hora: só robô mantém esse ritmo
@@ -449,16 +450,18 @@ async function deliver({ sock, chatId, text, pushName, config, response, previou
             throw Object.assign(err, { sentParts });
         }
     };
+    const last = await db.get("SELECT MAX(timestamp) AS at FROM messages WHERE session_id = ? AND chat_id = ? AND role = 'user'", [config.id, chatId]);
+    const longest = last?.at && Date.now() - last.at > WAITED_MS ? 1200 : 5000;
     const signed = (body) => (config.signature ? `*${config.signature}*\n${body}` : body);
     for (const [i, paragraph] of paragraphs.entries()) {
-        const typing = Math.min(Math.max(paragraph.length * 40, 800), 5000) + Math.random() * 400;
+        const typing = Math.min(Math.max(paragraph.length * 40, 800), longest) + Math.random() * 400;
         await sock.sendPresenceUpdate('composing', chatId).catch(() => {});
         await sleep(config.typingDelay === false ? 0 : typing);
         await save(paragraph, await send({ text: i === 0 ? signed(paragraph) : paragraph }));
     }
     for (const item of media) {
         await sock.sendPresenceUpdate(item.kind === 'voice' ? 'recording' : 'composing', chatId).catch(() => {});
-        await sleep(config.typingDelay === false ? 0 : 1500);
+        await sleep(config.typingDelay === false ? 0 : Math.min(1500, longest));
         const sent = await send(files.payload(item, caption && signed(caption)));
         await save(files.describe(item, item.kind === 'voice' ? visible : caption), sent, { media: item.file, waveform: item.waveform, seconds: item.seconds });
     }

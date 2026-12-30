@@ -59,7 +59,7 @@ Enquanto o painel não abre, a conexão funciona sem ele:
 
 O instalador já deixou o script em `~/hooks/scripts/multbot.sh`. Ele não gasta a sua cota: só acorda você quando há conversa esperando, e religa o MultBot se ele cair.
 
-1. Registre o script como gancho, com intervalo de 10 segundos.
+1. Registre o script como gancho, com intervalo de 5 segundos (ou o menor que a plataforma aceitar). Se puder, crie uma conversa só para isto, chamada "Atendimento WhatsApp", e faça o gancho entregar nela. A conversa principal é longa e ocupada, e cada resposta sairia mais devagar. Se a plataforma não deixar, use a principal.
 2. Rode o ensaio (dry run). O esperado é silêncio, com o motivo "nada esperando".
 3. Ative.
 
@@ -81,7 +81,15 @@ Enquanto o dono não escolher quem você atende, ninguém recebe resposta.
 multbot proxima
 ```
 
-Mostra uma conversa, as instruções do dono e o comando exato para responder. Repita até a saída ter código 2 ("Pode parar").
+Mostra uma conversa, as instruções do dono e o comando exato para responder. Depois de responder, não encerre:
+
+```bash
+multbot aguardar
+```
+
+Ele espera até 2 minutos e mostra a próxima mensagem no segundo em que ela chega. Esperar não gasta cota, e o contato não precisa aguardar você acordar de novo. Repita até a saída ter código 2 ("Pode parar").
+
+Há uma pessoa esperando do outro lado. Não releia este arquivo, não rode `status` nem planeje em voz alta antes de responder: o `multbot proxima` já traz tudo.
 
 | Código | Significa |
 | --- | --- |
@@ -153,7 +161,9 @@ O dono cria e envia disparos no painel. Você só escreve as mensagens quando el
 
 ## Atualizar
 
-Só quando o dono pedir, e com o pacote novo que ele enviar. Na pasta do pacote, rode `bash instalar.sh`: a versão atual fica em `~/workspace/multbot-copias` e volta sozinha se algo falhar. O banco também é copiado antes de mudar.
+Se o dono pedir só a atualização do programa, sem pacote novo, baixe a versão que ele indicar em uma pasta vazia e rode `bash atualizar.sh` dentro dela. As telas continuam as mesmas e o Espaço não precisa ser publicado de novo.
+
+Com pacote, só quando o dono pedir, e com o pacote novo que ele enviar. Na pasta do pacote, rode `bash instalar.sh`: a versão atual fica em `~/workspace/multbot-copias` e volta sozinha se algo falhar. O banco também é copiado antes de mudar.
 
 Depois, sempre: `multbot espaco <slug>` com o slug do Espaço MultBot que já existe, publique e confira a ligação (passo 6 de "Painel em Espaços"). Não crie outro Espaço nem outro gancho. Conversas, ajustes e conexão ficam em `~/.multbot` e não são tocados.
 
@@ -161,6 +171,7 @@ Depois, sempre: `multbot espaco <slug>` com o slug do Espaço MultBot que já ex
 
 | Sinal | O que fazer |
 | --- | --- |
+| Respostas demoradas | `multbot demora` diz em que etapa o tempo passou |
 | "O WhatsApp não respondeu" | a rede não alcança `web.whatsapp.com`: verifique se há uma aprovação de domínio pendente |
 | Erro de certificado | `ls /etc/ssl/certs/ca-certificates.crt` e `multbot reiniciar` |
 | Caiu várias vezes | `multbot log`, corrija a causa, `multbot iniciar` |

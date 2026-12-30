@@ -41,7 +41,9 @@ Não recrie o Espaço nem apague `~/.multbot` para resolver.
 
 ## 3. Gancho
 
-O script já está em `~/hooks/scripts/multbot.sh`. Registre-o como gancho a cada 10 segundos, rode o ensaio (o esperado é "nada esperando") e ative. É ele que acorda você quando chega mensagem, sem gastar cota enquanto espera.
+O script já está em `~/hooks/scripts/multbot.sh`. Registre-o como gancho a cada 5 segundos (ou o menor intervalo que a plataforma aceitar). Se puder, crie uma conversa só para isto, chamada "Atendimento WhatsApp", e faça o gancho entregar nela. A conversa principal é longa e ocupada, e cada resposta sairia mais devagar. Se a plataforma não deixar, use a principal.
+
+Rode o ensaio (o esperado é "nada esperando") e ative. É ele que acorda você quando chega mensagem, sem gastar cota enquanto espera.
 
 Pergunte ao dono se ele quer também a tarefa agendada que acorda a máquina quando ela dorme, como está no AGENTS.md. Diga que cada execução gasta um pouco da cota.
 
@@ -60,6 +62,6 @@ Conversas, ajustes e a conexão do WhatsApp ficam em `~/.multbot` e continuam.
 1. Se `~/workspace/multbot` tiver mudanças feitas por você ou pelo dono, conte quais são antes de seguir. Esta versão as substitui; a pasta antiga fica guardada em `~/workspace/multbot-copias`.
 2. Descompacte o pacote novo em uma pasta vazia e rode o `instalar.sh` dele. Se algo falhar, ele volta sozinho para a versão anterior: conte a mensagem ao dono.
 3. Use o Espaço MultBot que já existe: `~/.local/bin/multbot espaco <slug>`, com `--embutir` se a chave já estava guardada no servidor dele. Compile, audite e publique. As telas antigas dentro dele que não vieram deste pacote podem sair. Não crie outro Espaço.
-4. O gancho continua o mesmo. Confira que está ativo e não crie outro.
+4. Não crie outro gancho. Confira que o que existe está ativo, a cada 5 segundos, e que entrega na conversa "Atendimento WhatsApp", como no passo 3.
 5. Faça os passos 5 e 6 de "Painel" e confirme que `multbot status` diz que o WhatsApp está conectado.
 6. Diga ao dono a versão que ficou.

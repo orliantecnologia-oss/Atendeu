@@ -286,3 +286,35 @@ test('sem o Muse por perto, a conversa volta para o dono', async () => {
     assert.ok((await crm.getLead('principal', MARIA)).needs_human_since);
     assert.ok((await w.op('estado', {})).avisos.some((a) => /ficou sem resposta/.test(a.texto)));
 });
+
+test('quem escreve sem parar recebe resposta na segunda vez, e o resto continua na fila', async () => {
+    const loja = w.open('sem-parar');
+    const chat = w.newChat();
+    await w.receive(loja, chat, 'oi');
+    const first = w.refOf(await w.next());
+    await w.receive(loja, chat, 'tem bolo?');
+    const again = await w.run('responder', [first], 'Oi!');
+    assert.equal(again.codigo, 3);
+    await w.receive(loja, chat, 'e café?');
+    const sent = await w.run('responder', [w.refOf(again.texto)], 'Oi! Temos bolo, sim.');
+    assert.equal(sent.codigo, 0, sent.texto);
+    assert.match(loja.sock.sent.at(-1).text, /Temos bolo/);
+    const rest = await w.next();
+    assert.match(rest.split('Sem resposta:')[1], /e café\?/);
+    assert.doesNotMatch(rest.split('Sem resposta:')[1], /tem bolo\?/);
+    assert.equal((await w.run('responder', [w.refOf(rest)], 'Café também.')).codigo, 0);
+    const text = (await w.run('demora')).texto;
+    assert.match(text, /TOTAL: \d+ s/);
+    assert.doesNotMatch(text, /bolo|5521/);
+});
+
+test('com o Muse aguardando, o gancho não acorda outro; se ele some, volta a avisar', async () => {
+    const loja = w.open('aguarda');
+    while ((await w.run('proxima')).codigo === 0);
+    await w.run('gancho');
+    assert.equal((await w.run('proxima', ['--aguardando'])).codigo, 2);
+    await w.receive(loja, w.newChat(), 'oi');
+    assert.equal((await w.run('gancho')).codigo, 2);
+    assert.equal((await w.bridge.hook({ rehearsal: true }, Date.now() + 6000)).acordar, true);
+    assert.equal((await w.run('proxima', ['--aguardando'])).codigo, 0, 'quem aguardava recebe a conversa');
+});

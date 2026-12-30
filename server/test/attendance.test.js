@@ -187,7 +187,7 @@ test('sequência: recupera quem sumiu uma vez por silêncio, e um passo pode ser
     await followup.processJobs(chatService, w.sessionManager);
     const task = await w.next();
     assert.match(task, /PEDIDO DO DONO PARA ESTA CONVERSA: Pergunte se ainda tem interesse/);
-    assert.equal((await w.run('responder', [w.refOf(task)], 'Oi, Ana! Ainda quer?')).texto, 'Enviada.');
+    assert.match((await w.run('responder', [w.refOf(task)], 'Oi, Ana! Ainda quer?')).texto, /^Enviada\./);
     await followup.processRecovery();
     assert.equal((await jobs()).filter((j) => j.status === 'pending').length, 0, 'não repete enquanto o cliente não voltar');
 });

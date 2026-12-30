@@ -161,6 +161,7 @@ function startJobs({ sessionManager: manager, bridge }) {
         setInterval(() => {
             const gap = Date.now() - lastTick;
             lastTick = Date.now();
+            if (gap > 30000) bridge.sleeps = [...bridge.sleeps, gap].slice(-50);
             if (gap > 30000) for (const { connection } of manager.sessions.values()) connection.reconnect('a máquina esteve suspensa');
         }, 5000)
     ];

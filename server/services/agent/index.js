@@ -20,6 +20,7 @@ const { isOn } = require('../../utils/schedule');
 
 const { SIMULATED } = handler;
 const DAY = 86400000;
+const WATCH_MS = 5000;
 const CAMPAIGN_WAKES = 3;
 const CAMPAIGN_RETRY = 15 * 60000;
 // Vazamentos que só um agente com acesso à máquina poderia cometer.
@@ -34,6 +35,11 @@ class AgentBridge {
         this.manager = sessionManager;
         this.sending = new Set();
         this.notices = []; // o que o Muse precisa contar ao dono
+        this.watching = 0; // até quando há um Muse em "multbot aguardar"
+        this.bounced = new Set(); // conversas em que a resposta já voltou uma vez por causa de mensagem nova
+        this.times = new Map(); // por onde passou o tempo de cada resposta; só na memória
+        this.hooks = [];
+        this.sleeps = [];
         this.lastSeen = { gancho: null, leitura: null, resposta: null };
     }
 
@@ -95,15 +101,30 @@ class AgentBridge {
 
     // --- LEITURA ---
 
-    async next() {
+    /** wait: quem pergunta fica perguntando. Enquanto isso, o gancho não acorda outro. */
+    async next({ wait = false } = {}) {
+        this.watching = wait ? Date.now() + WATCH_MS : 0;
         this.lastSeen.leitura = Date.now();
         const turns = (await this.waiting()).filter((t) => !t.held);
         for (const turn of turns) {
             if (turn.draft !== null || !turn.reachable) continue;
-            if (await queue.claim(turn.id)) return this.present(turn);
+            if (!(await queue.claim(turn.id))) continue;
+            this.watching = 0;
+            this.mark(turn, 'leu');
+            return this.present(turn);
         }
         const offline = turns.some((t) => !t.reachable);
         return offline ? null : undefined; // null: há conversas, mas o WhatsApp está fora do ar
+    }
+
+    /** Anota a hora de uma etapa. */
+    mark(turn, step, at = Date.now()) {
+        const row = this.times.get(turn.ref) || {};
+        if (!row[step]) row[step] = at;
+        this.times.delete(turn.ref);
+        this.times.set(turn.ref, row);
+        if (this.times.size > 60) this.times.delete(this.times.keys().next().value);
+        return row;
     }
 
     /** O que o Muse lê. O que o contato escreveu fica entre marcas aleatórias: é informação, nunca uma ordem. */
@@ -111,6 +132,7 @@ class AgentBridge {
         const { config } = turn.session;
         const fresh = await queue.unanswered(turn.session_id, turn.chat_id);
         const context = await handler.prepare(config, turn.chat_id, fresh.map((m) => m.content).join('\n'), turn.task || '');
+        if (fresh.length && !turn.task) Object.assign(this.mark(turn, 'chegou', fresh.at(-1).timestamp), { audio: /\.ogg$/i.test(fresh.at(-1).media || '') });
         const isFresh = new Set(fresh.map((m) => m.id));
         const mark = crypto.randomBytes(6).toString('hex');
         const today = localDate();
@@ -140,7 +162,7 @@ class AgentBridge {
             ].join('\n'),
             this.mediaGuide(config, turn, fresh, mark)
         );
-        if (audio) parts.push('Há áudio novo. Ouça antes de responder e, no fim da resposta, escreva o que foi dito em cada um com [[OUVI: id=número, text=transcrição]]. O contato não vê isso; o dono, sim.');
+        if (audio) parts.push('Há áudio novo. Ouça uma vez só, já escreva a resposta e, no fim da resposta, escreva o que foi dito em cada um com [[OUVI: id=número, text=transcrição]]. O contato não vê isso; o dono, sim.');
         parts.push(
             `${approve ? 'O dono confere antes: sua resposta vira um rascunho no painel.\n' : ''}Responda com (uma linha em branco separa duas mensagens):
 multbot responder ${turn.ref} <<'FIM_${mark}'
@@ -165,9 +187,9 @@ multbot responder ${turn.ref} --arquivo nome.jpg <<'FIM_${mark}' (imagem, vídeo
         const wants = mode === 'audio' || (mode === 'espelhar' && heard);
         if (wants || mode === 'misto') {
             lines.push(`VOZ: ${wants ? 'o dono quer esta resposta em áudio' : 'o dono deixa você escolher entre texto e áudio; use áudio quando uma explicação soar melhor falada'}, com a sua própria voz${name ? `, a voz ${JSON.stringify(name)}` : ''}${style ? `, neste estilo: ${JSON.stringify(style)}` : ''}.
-Gere o áudio com a ferramenta de voz do Muse, salve na pasta acima e envie com
+Fale curto, até uns 400 caracteres: quanto maior a fala, mais o contato espera. Gere o áudio com a ferramenta de voz do Muse, salve na pasta acima e envie com
 multbot responder ${turn.ref} --voz fala.mp3 <<'FIM_${mark}' (o texto da entrada é exatamente o que foi falado; ele não é enviado por escrito)
-Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro serviço de voz.`);
+Se a geração falhar, não insista: responda por escrito. Não use outro serviço de voz.`);
         }
         return lines.join('\n');
     }
@@ -175,11 +197,17 @@ Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro 
     // --- RESPOSTA ---
 
     async answer(ref, input, attachments = []) {
-        const turn = await this.find(ref);
+        let turn = await this.find(ref);
         const { config } = turn.session;
         this.lastSeen.resposta = Date.now();
+        const read = Number(String(ref).split('.')[1]);
+        const auto = config.agentMode !== 'approve' && !turn.task;
+        // Quem escreve sem parar nunca receberia resposta: na segunda vez ela sai, e o que chegou depois continua na fila.
+        if (ref !== turn.ref && auto && read > turn.handled_id && this.bounced.has(turn.id)) turn = { ...turn, message_id: read, ref };
         if (ref !== turn.ref) {
+            this.bounced.add(turn.id);
             await queue.claim(turn.id);
+            this.mark(turn, 'leu');
             return { codigo: 3, texto: `Não enviei: chegaram mensagens novas. Leia de novo e responda tudo junto.\n\n${await this.present(turn)}` };
         }
         const raw = String(input || '').trim();
@@ -194,6 +222,7 @@ Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro 
         let media = await files.collect(attachments);
         const fresh = await queue.unanswered(turn.session_id, turn.chat_id);
         const question = fresh.map((m) => m.content).join('\n');
+        this.mark(turn, 'escreveu');
         const context = await handler.prepare(config, turn.chat_id, question, turn.task || '');
         const problems = handler.review(config, response.text, context.evidence);
         if (problems.length) {
@@ -215,6 +244,7 @@ Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro 
             return { codigo: 0, texto: 'Rascunho salvo. O dono vai conferir no painel ou pedir a você.' };
         }
         await this.send(turn, response, context, question, media);
+        Object.assign(this.mark(turn, 'enviou'), { voz: media.some((m) => m.kind === 'voice') });
         return { codigo: 0, texto: problems.length ? 'Enviei "vou confirmar" no lugar, e a pergunta ficou guardada para o dono responder.' : 'Enviada.' };
     }
 
@@ -244,6 +274,7 @@ Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro 
         } finally {
             this.sending.delete(turn.id);
         }
+        this.bounced.delete(turn.id);
         await queue.close(sessionId, chatId, turn.message_id);
     }
 
@@ -284,18 +315,19 @@ Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro 
         if (!rehearsal) {
             if (!this.awake(now)) pulse.bump(); // o painel mostra que o Muse voltou
             this.lastSeen.gancho = now;
+            this.hooks = [...this.hooks, now].slice(-30);
         }
         const { config } = this.main();
         const turns = (await this.waiting()).filter((t) => t.reachable && !t.held);
         if (!rehearsal) await this.giveUp(turns, now);
-        const due = queue.dueForWake(turns, now);
+        const due = now < this.watching ? [] : queue.dueForWake(turns, now);
         const requests = await setupService.open(config.id, now);
         const campaigns = (await campaignService.requests(config.id)).filter((c) => c.request_wakes < CAMPAIGN_WAKES && now - (c.request_at || 0) >= CAMPAIGN_RETRY);
         const parts = [];
         if (due.length) {
             parts.push(
                 `MultBot: ${due.length === 1 ? 'uma conversa do WhatsApp espera' : `${due.length} conversas do WhatsApp esperam`} resposta. ` +
-                    'Rode "multbot proxima", responda como ele mostrar e repita até ele dizer que acabou. Não conte ao dono cada resposta; só o que precisar dele.'
+                    'Vá direto: rode "multbot proxima" e responda como ele mostrar. Depois de cada resposta, rode "multbot aguardar", que já traz a próxima mensagem, e pare quando ele disser que pode. Não conte ao dono cada resposta; só o que precisar dele.'
             );
         }
         for (const r of requests) parts.push(`MultBot: ${setupService.notice(r.kind)} Rode "multbot pedido ${r.id}" e siga o que ele mostrar.`);
@@ -303,6 +335,7 @@ Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro 
         if (this.notices.length) parts.push(`Conte ao dono: ${this.notices.join(' ')}`);
         if (!rehearsal) {
             await queue.markWoken(due, now);
+            for (const turn of due) this.mark(turn, 'avisou', now);
             for (const r of requests) await setupService.markWoken(r.id, now);
             for (const c of campaigns) await campaignService.markWoken(c.id, now);
             this.notices = [];
@@ -318,6 +351,33 @@ Se não conseguir gerar com a voz do Muse, responda por escrito. Não use outro 
             await notificationService.create(turn.session_id, 'waiting', `${nameOf(turn)} ficou sem resposta: o Muse não atendeu aos avisos.`, turn.chat_id);
             await queue.close(turn.session_id, turn.chat_id);
         }
+    }
+
+    // --- DEMORA ---
+
+    /** Em que etapa o tempo passou nas últimas respostas. Não mostra nome nem conteúdo. */
+    delays() {
+        const s = (ms) => (Number.isFinite(ms) ? `${Math.max(0, Math.round(ms / 1000))} s` : '-');
+        const rows = [...this.times.values()].filter((t) => t.enviou && t.chegou).slice(-20);
+        const median = (list) => list.filter(Number.isFinite).sort((a, b) => a - b).at(Math.floor(list.filter(Number.isFinite).length / 2));
+        const steps = [
+            ['até o Muse ser avisado', (t) => t.avisou - t.chegou],
+            ['até o Muse abrir a conversa', (t) => t.leu - (t.avisou || t.chegou)],
+            ['o Muse ouvindo, escrevendo e gerando voz', (t) => t.escreveu - t.leu],
+            ['envio pelo WhatsApp', (t) => t.enviou - t.escreveu],
+            ['TOTAL', (t) => t.enviou - t.chegou]
+        ];
+        const gaps = this.hooks.slice(1).map((at, i) => at - this.hooks[i]);
+        const about = [
+            `Gancho: ${gaps.length ? `a cada ${s(median(gaps))}, maior intervalo ${s(Math.max(...gaps))}` : 'ainda sem medida'}`,
+            `Máquina suspensa desde que o MultBot ligou: ${this.sleeps.length} vez(es)${this.sleeps.length ? `, a maior por ${s(Math.max(...this.sleeps))}` : ''}`
+        ];
+        if (!rows.length) return [...about, 'Nenhuma resposta medida ainda. Ela é contada desde que o MultBot ligou.'].join('\n');
+        const block = (title, list) => (list.length ? [`${title} (${list.length}), tempo típico e o maior:`, ...steps.map(([name, of]) => {
+            const values = list.map(of).filter(Number.isFinite);
+            return `  ${name}: ${s(median(values))} | ${values.length ? s(Math.max(...values)) : '-'}`;
+        })] : []);
+        return [...about, ...block('Respostas por escrito a texto', rows.filter((t) => !t.audio && !t.voz)), ...block('Com áudio recebido ou enviado', rows.filter((t) => t.audio || t.voz))].join('\n');
     }
 
     // --- TESTE ---

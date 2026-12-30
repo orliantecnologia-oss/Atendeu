@@ -284,11 +284,11 @@ async function main([name = 'ajuda', ...args]) {
     if (command === 'iniciar' || command === 'reiniciar') return request({ comando: 'status' });
 
     if (command === 'aguardar') {
-        const until = Date.now() + Math.min(Math.max(Number(args[0]) || 5, 1), 30) * 60000;
+        const until = Date.now() + Math.min(Math.max(Number(args[0]) || 2, 1), 30) * 60000;
         for (;;) {
-            const result = await request({ comando: 'proxima' });
+            const result = await request({ comando: 'proxima', args: Date.now() > until ? [] : ['--aguardando'] });
             if (result.codigo !== 2 || Date.now() > until) return result;
-            await sleep(2000);
+            await sleep(1000);
         }
     }
     // Só estes disparos leem a entrada; os outros não devem esperar por ela.
