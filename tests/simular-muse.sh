@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Instala como o Muse instalaria e faz um ciclo completo com o gancho. Usa a pasta pessoal de quem roda: feito para o CI.
 set -euo pipefail
+sono=""; plantao=""
+trap 'echo "::error::linha $LINENO: $BASH_COMMAND | ${sono//$'"'\n'"'/ / } | ${plantao:0:300}"' ERR
 raiz="$(cd "$(dirname "$0")/.." && pwd)"
 [ "${CI:-}" = "true" ] || { echo "Só no CI: instala na pasta pessoal."; exit 1; }
 
@@ -34,7 +36,8 @@ codigo=0; multbot proxima || codigo=$?
 
 # A máquina dorme (o programa congela) e volta: fica anotado, e o plantão atende quem esperava.
 kill -STOP "$(pgrep -f 'server/index.js')"; sleep 40; kill -CONT "$(pgrep -f 'server/index.js')"; sleep 6
-multbot sono | tee /dev/stderr | grep "24 h: 1 vez"
+sono="$(multbot sono)"
+grep "24 h: 1 vez" <<<"$sono"
 "$gancho" >/dev/null
 codigo=0; plantao="$(multbot plantao 1)" || codigo=$?
 [ "$codigo" -eq 0 ] || [ "$codigo" -eq 2 ]
