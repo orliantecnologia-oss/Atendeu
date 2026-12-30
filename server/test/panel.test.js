@@ -255,6 +255,9 @@ test('avisos somem quando lidos, e a cópia de segurança pode ser feita na hora
     const settings = await w.see('ajustes');
     assert.ok(settings.copias.length >= 1);
     assert.ok(settings.saude.banco > 0);
+    assert.deepEqual(settings.saude.vigilia, { plantao: null, ativo: false, paradas: 0, parado: 0 });
+    await w.run('plantao', ['inicio']);
+    assert.equal((await w.see('ajustes')).saude.vigilia.ativo, true);
     assert.ok(!JSON.stringify(settings).includes(w.bridge.main().config.apiExternalKey), 'a chave não vai para a tela');
 });
 

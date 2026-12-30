@@ -104,6 +104,14 @@ class Vigil {
         return lines.join('\n');
     }
 
+    /** O mesmo, para o painel. */
+    summary(now = Date.now()) {
+        const day = now - 86400000;
+        const recent = this.sleeps.filter((s) => s.to > day && s.to - s.from >= 2 * MIN);
+        const last = this.rounds.at(-1) || null;
+        return { plantao: last, ativo: !!last && now - last <= 20 * MIN, paradas: recent.length, parado: recent.reduce((sum, s) => sum + s.to - Math.max(s.from, day), 0) };
+    }
+
     advice(now, last, long) {
         if (!last) return 'crie a tarefa agendada do plantão, como no AGENTS.md. Sem ela, a máquina dorme quando ninguém usa o Muse.';
         if (now - last > 20 * MIN) return 'a tarefa agendada do plantão parou. Veja se ela está ativa e se ainda há cota.';

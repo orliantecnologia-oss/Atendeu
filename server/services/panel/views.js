@@ -286,7 +286,7 @@ const screens = {
             config: settings(config),
             saude: {
                 node: process.version, sistema: `${process.platform} ${process.arch}`, noAr: Math.round(process.uptime() * 1000), memoria: memory, banco: size(db.path) + size(`${db.path}-wal`), midia: mediaStore.usage(),
-                mensagens: await count('messages'), contatos: await count('leads'), pasta: DATA_DIR, visto: bridge.lastSeen, conversor: files.converter()
+                mensagens: await count('messages'), contatos: await count('leads'), pasta: DATA_DIR, visto: bridge.lastSeen, vigilia: bridge.vigil.summary(), conversor: files.converter()
             },
             copias: backupService.list(),
             ritmo: await pacingService.status(id, config),

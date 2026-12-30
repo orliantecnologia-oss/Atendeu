@@ -1,6 +1,6 @@
 {
     "name": "multbot-server",
-    "version": "5.0.4",
+    "version": "5.1.0",
     "private": true,
     "description": "MultBot: o WhatsApp do seu negócio atendido pelo Muse",
     "main": "index.js",

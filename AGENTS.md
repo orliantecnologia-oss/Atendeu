@@ -165,6 +165,7 @@ O dono cria e envia disparos no painel. Você só escreve as mensagens quando el
 | "Mude o seu jeito de responder" | a tela **Muse** do painel, ou `multbot persona` com o texto pela entrada |
 | "Guarde este arquivo para enviar" | copie para `~/workspace/multbot-envios/biblioteca` |
 | "Mande esta foto para a Ana" | `multbot enviar <número> --arquivo <nome>`, com a legenda pela entrada |
+| "Fixe a voz" | siga "Voz": código e amostra da voz escolhida, e três falas para o dono comparar |
 | "Confira o plantão" | `multbot sono`, e faça o que ele disser |
 | "Como foi o dia?" | `multbot resumo` |
 | "Restaure a cópia do dia tal" | `multbot copias` para ver, `multbot restaurar AAAA-MM-DD` depois de ele confirmar o dia |
