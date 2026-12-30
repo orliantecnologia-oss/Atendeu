@@ -8,7 +8,7 @@ export PATH="$HOME/.local/bin:$PATH"
 # As telas de verdade só vão no zip. Aqui basta o formato.
 pacote="$HOME/pacote de teste"
 mkdir -p "$pacote/espaco/client/src/multbot" "$pacote/espaco/server/src"
-cp "$raiz/pacote/instalar.sh" "$raiz/pacote/INSTALAR.md" "$pacote/"
+cp "$raiz/pacote/instalar.sh" "$raiz/pacote/conferir.sh" "$raiz/pacote/INSTALAR.md" "$pacote/"
 echo 'export default 1;' > "$pacote/espaco/client/src/App.tsx"
 echo 'export const Actions = 1;' > "$pacote/espaco/server/src/actions.ts"
 printf 'const ARQUIVO_DA_CHAVE = "";\nconst CHAVE_EMBUTIDA = "";\n' > "$pacote/espaco/server/src/privileged.ts"
@@ -28,11 +28,31 @@ multbot status | grep "98765-4321"
 [ "$(cat "$HOME"/workspace/multbot-copias/*/programa/server/package.json | grep -c '"version": "4')" = 1 ]
 [ "$(stat -c %a "$HOME"/workspace/multbot-copias/*)" = 700 ]
 
+echo "== a chave já está pronta e a falta dela é apontada"
+conferir() { bash "$pacote/conferir.sh" "$@"; }
+chave="$HOME/workspace/multbot-painel/chave"
+cmp "$chave" "$HOME/.multbot/.chave_espaco"
+[ "$(stat -c %a "$chave")" = 644 ]
+rm "$chave"
+if conferir; then echo "devia apontar a chave"; exit 1; fi
+bash "$pacote/instalar.sh" >/dev/null
+conferir | tee /dev/stderr | grep "Falta o painel"
+
 echo "== as telas entram no Espaço"
 mkdir -p "$HOME/workspace/ts-spaces/multbot-zz9"
 echo '{"slug":"multbot-zz9"}' > "$HOME/workspace/ts-spaces/multbot-zz9/space.json"
 multbot espaco multbot-zz9
 grep -q "multbot-painel/chave" "$HOME/workspace/ts-spaces/multbot-zz9/server/src/privileged.ts"
+
+conferir multbot-zz9 | grep "Tudo certo"
+echo 'export const Actions = 2;' > "$HOME/workspace/ts-spaces/multbot-zz9/server/src/actions.ts"
+if conferir multbot-zz9; then echo "devia apontar a tela trocada"; exit 1; fi
+cp "$pacote/espaco/server/src/privileged.ts" "$pacote/espaco/server/src/actions.ts" "$HOME/workspace/ts-spaces/multbot-zz9/server/src/"
+if conferir multbot-zz9; then echo "devia apontar a cópia feita à mão"; exit 1; fi
+multbot espaco multbot-zz9 --embutir
+conferir multbot-zz9 > "$HOME/saida.txt"
+grep "guardada no servidor" "$HOME/saida.txt"
+if grep -qF "$(cat "$chave")" "$HOME/saida.txt"; then echo "a chave apareceu"; exit 1; fi
 
 echo "== uma versão com defeito não derruba a que funciona"
 multbot negocio <<<"Aberto das 9h às 18h."

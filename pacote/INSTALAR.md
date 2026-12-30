@@ -16,17 +16,28 @@ bash ~/workspace/multbot-pacote/instalar.sh
 
 Se o zip criou uma pasta dentro da outra, use a pasta em que está o `instalar.sh`. Endereços que a rede precisa liberar: `github.com`, `codeload.github.com`, `registry.npmjs.org`, `web.whatsapp.com` e `*.whatsapp.net`.
 
-No fim aparece "MultBot instalado" e o estado: "WhatsApp: não conectado" é o esperado agora.
+Espere terminar. A instalação só está completa quando aparece "MultBot 5.0.0 instalado". "WhatsApp: não conectado" é o esperado agora. Se parar em um erro, faça o que a mensagem pede e rode de novo. **Não crie o Espaço antes disso**: é aqui que nasce a chave que liga o painel ao programa.
 
 Leia então `~/workspace/multbot/AGENTS.md` inteiro. É o seu guia de trabalho daqui em diante.
 
 ## 2. Painel
 
 1. Crie um Espaço web TypeScript (fullstack), **privado**, chamado **MultBot**, com o modelo em branco. Guarde o slug.
-2. Rode `multbot espaco <slug>` (ou `~/.local/bin/multbot espaco <slug>`).
+2. Rode `~/.local/bin/multbot espaco <slug>`. Não copie as telas à mão: só esse comando diz ao Espaço onde está a chave.
 3. Se o modelo trouxe componentes de exemplo que chamam ações que não existem mais, apague esses componentes. Não mude, não simplifique e não reescreva os arquivos copiados.
 4. Compile, audite e publique pelo fluxo normal da plataforma.
-5. Chame no Espaço a ação `multbot` com `{"op":"estado","args":"{}"}`. Precisa voltar `ok: true`. Se não voltar, siga "O painel não conecta" no AGENTS.md.
+5. Rode `bash ~/workspace/multbot-pacote/conferir.sh <slug>`. Se aparecer FALTA, faça o que ele diz e rode de novo, até "Tudo certo nesta máquina".
+6. Chame no Espaço **publicado** a ação `multbot` com `{"op":"estado","args":"{}"}`. Só siga em frente quando voltar `ok: true`.
+
+### Se não voltar ok: true
+
+| Mensagem | O que fazer |
+| --- | --- |
+| "não conseguiu ler a chave", com `ENOENT` ou `EACCES`, e o `conferir.sh` diz "Tudo certo" | O Espaço não enxerga os arquivos da máquina. Confirme que ele está privado, rode `~/.local/bin/multbot espaco <slug> --embutir`, publique e repita os passos 5 e 6. O dono já autorizou isso se escreveu no pedido que você pode guardar a chave no servidor do Espaço; se não escreveu, explique e peça o OK. |
+| "A chave deste Espaço está velha" | `~/.local/bin/multbot espaco <slug>` (com `--embutir`, se foi assim que ficou), publique e repita. |
+| "não respondeu em http://127.0.0.1:3701" | Rode o `conferir.sh`. Se ele diz "Tudo certo", o Espaço está isolado da rede da máquina: não abra portas e mostre ao dono a mensagem exata. |
+
+Não recrie o Espaço nem apague `~/.multbot` para resolver.
 
 ## 3. Gancho
 
@@ -38,7 +49,7 @@ Pergunte ao dono se ele quer também a tarefa agendada que acorda a máquina qua
 
 1. Rode `multbot testar "Oi, quem fala?"` e responda como em "Atender", no AGENTS.md. Nada vai ao WhatsApp.
 2. Siga a seção "Voz" do AGENTS.md.
-3. Diga ao dono: "O MultBot está pronto. Abra o Espaço MultBot e siga os primeiros passos: ler o QR Code, contar sobre o negócio e escolher quem eu atendo."
+3. Só depois do `ok: true`, diga ao dono: "O MultBot está pronto. Abra o Espaço MultBot e siga os primeiros passos: ler o QR Code, contar sobre o negócio e escolher quem eu atendo."
 
 Não responda a ninguém antes de o dono escolher quem você atende.
 
@@ -48,7 +59,7 @@ Conversas, ajustes e a conexão do WhatsApp ficam em `~/.multbot` e continuam.
 
 1. Se `~/workspace/multbot` tiver mudanças feitas por você ou pelo dono, conte quais são antes de seguir. Esta versão as substitui; a pasta antiga fica guardada em `~/workspace/multbot-copias`.
 2. Descompacte o pacote novo em uma pasta vazia e rode o `instalar.sh` dele. Se algo falhar, ele volta sozinho para a versão anterior: conte a mensagem ao dono.
-3. Use o Espaço MultBot que já existe: `multbot espaco <slug>`, compile, audite e publique. As telas antigas dentro dele que não vieram deste pacote podem sair. Não crie outro Espaço.
+3. Use o Espaço MultBot que já existe: `~/.local/bin/multbot espaco <slug>`, com `--embutir` se a chave já estava guardada no servidor dele. Compile, audite e publique. As telas antigas dentro dele que não vieram deste pacote podem sair. Não crie outro Espaço.
 4. O gancho continua o mesmo. Confira que está ativo e não crie outro.
-5. Confirme que a ação `multbot` com `{"op":"estado","args":"{}"}` volta `ok: true` e que `multbot status` diz que o WhatsApp está conectado.
+5. Faça os passos 5 e 6 de "Painel" e confirme que `multbot status` diz que o WhatsApp está conectado.
 6. Diga ao dono a versão que ficou.

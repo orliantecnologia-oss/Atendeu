@@ -8,7 +8,7 @@ falha() { echo "ERRO: $*" >&2; exit 1; }
 valor() { sed -n "s/^$1=//p" "$pacote/VERSAO" | tr -d '\r'; }
 
 [ "$(id -u)" -ne 0 ] || falha "não rode como root."
-[ -f "$pacote/VERSAO" ] && [ -f "$pacote/espaco/client/src/App.tsx" ] || falha "o pacote está incompleto. Descompacte o zip inteiro e tente de novo."
+[ -f "$pacote/VERSAO" ] && [ -f "$pacote/conferir.sh" ] && [ -f "$pacote/espaco/client/src/App.tsx" ] || falha "o pacote está incompleto. Descompacte o zip inteiro e tente de novo."
 versao="$(valor versao)"; commit="$(valor commit)"; repositorio="$(valor repositorio)"
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || falha "o arquivo VERSAO está danificado."
 for programa in node npm tar; do command -v "$programa" >/dev/null || falha "falta o programa $programa."; done
@@ -78,6 +78,16 @@ mkdir -p "$(dirname "$telas")"
 cp -R "$pacote/espaco" "$telas.nova"
 rm -rf "$telas"
 mv "$telas.nova" "$telas"
+
+# O painel lê esta cópia da chave. Fica pronta já aqui, para o Espaço nunca abrir sem ela.
+[ -s "$HOME/.multbot/.chave_espaco" ] || falha "o programa ligou, mas não criou a chave do painel. Rode de novo."
+chave="$trabalho/multbot-painel/chave"
+rm -f "$chave"
+cp "$HOME/.multbot/.chave_espaco" "$chave"
+chmod 644 "$chave"
+
+echo "Conferindo"
+bash "$pacote/conferir.sh" || falha "a instalação não ficou completa. Faça o que está escrito acima."
 
 echo
 echo "MultBot $versao instalado."
