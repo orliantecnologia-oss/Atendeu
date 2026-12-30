@@ -90,6 +90,6 @@ echo "Conferindo"
 bash "$pacote/conferir.sh" || falha "a instalação não ficou completa. Faça o que está escrito acima."
 
 echo
-echo "MultBot $versao instalado."
+echo "MultBot instalado: versão $versao."
 [ -z "$copia" ] || echo "A versão anterior ficou em $copia"
 echo "Agora siga o INSTALAR.md do pacote, do passo 2 em diante."

@@ -191,10 +191,12 @@ async function start() {
         if (closing) return;
         closing = true;
         timers.forEach(clearInterval);
+        state.ready = false;
         sessionManager.stopAll();
+        // A porta só fecha depois do banco: para quem espera do lado de fora, porta fechada quer dizer banco livre.
+        await db.close().catch(() => {});
         server.close();
         server.closeAllConnections();
-        await db.close().catch(() => {});
         process.exit(0);
     };
     state.ready = true;

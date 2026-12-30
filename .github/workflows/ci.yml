@@ -25,8 +25,9 @@ jobs:
               working-directory: server
               run: |
                   codigo=0
-                  for volta in 1 2 3 4 5 6; do
-                  node --disable-warning=ExperimentalWarning --test --test-reporter=dot --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=saida.tap "test/*.test.js" || { codigo=$?; break; }
+                  # O ciclo de ligar, parar e restaurar depende do tempo da máquina: vale repetir.
+                  for volta in 1 2 3 4 5 6 7 8; do
+                  node --disable-warning=ExperimentalWarning --test --test-reporter=dot --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=saida.tap $([ $volta = 1 ] && echo "test/*.test.js" || echo test/cli.test.js) || { codigo=$?; break; }
                   done
                   # O nome do teste que falhou aparece no resumo da verificação.
                   grep -E -A14 "^ *not ok" saida.tap | grep -E "not ok|error:|expected:|actual:|location:" | head -8 | sed 's/^/::error::/' || true

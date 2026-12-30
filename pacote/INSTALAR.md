@@ -16,7 +16,7 @@ bash ~/workspace/multbot-pacote/instalar.sh
 
 Se o zip criou uma pasta dentro da outra, use a pasta em que está o `instalar.sh`. Endereços que a rede precisa liberar: `github.com`, `codeload.github.com`, `registry.npmjs.org`, `web.whatsapp.com` e `*.whatsapp.net`.
 
-Espere terminar. A instalação só está completa quando aparece "MultBot 5.0.0 instalado". "WhatsApp: não conectado" é o esperado agora. Se parar em um erro, faça o que a mensagem pede e rode de novo. **Não crie o Espaço antes disso**: é aqui que nasce a chave que liga o painel ao programa.
+Espere terminar. A instalação só está completa quando aparece "MultBot instalado: versão" e o número que está no arquivo VERSAO. "WhatsApp: não conectado" é o esperado agora. Se parar em um erro, faça o que a mensagem pede e rode de novo. **Não crie o Espaço antes disso**: é aqui que nasce a chave que liga o painel ao programa.
 
 Leia então `~/workspace/multbot/AGENTS.md` inteiro. É o seu guia de trabalho daqui em diante.
 

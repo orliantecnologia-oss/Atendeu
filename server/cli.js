@@ -237,7 +237,7 @@ async function restore(wanted) {
     fs.copyFileSync(chosen, incoming);
     let kept = null;
     if (fs.existsSync(DATABASE)) {
-        kept = `substituida-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.sqlite`;
+        kept = `substituida-${new Date().toISOString().slice(0, 23).replace(/[T:.]/g, '-')}.sqlite`;
         const current = new DatabaseSync(DATABASE);
         try {
             current.prepare('VACUUM INTO ?').run(path.join(BACKUPS, kept));
