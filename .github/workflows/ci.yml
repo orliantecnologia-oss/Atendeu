@@ -34,3 +34,15 @@ jobs:
               with:
                   node-version: 24.22.1
             - run: bash tests/simular-muse.sh
+
+    # O pacote que o dono envia ao Muse: do zero, por cima da versão anterior e com falha no meio.
+    pacote:
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 24.22.1
+            - run: bash tests/ensaiar-pacote.sh

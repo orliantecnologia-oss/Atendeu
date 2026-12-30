@@ -1,0 +1,54 @@
+# Para o Muse: instalar o MultBot
+
+Você está com o pacote que o dono enviou. As telas do painel estão na pasta `espaco`. O programa é baixado do repositório pelo `instalar.sh`, na versão exata que o arquivo `VERSAO` indica.
+
+Fale com o dono em português, em frases curtas, sem mostrar comandos. Quando a plataforma pedir uma aprovação, diga em uma frase para que serve e espere. Não use root, não abra portas públicas e não use outra API de IA: quem responde é você.
+
+Já existe um MultBot em `~/workspace/multbot`? Vá para "Atualizar".
+
+## 1. Programa
+
+Descompacte o zip em `~/workspace/multbot-pacote` e rode:
+
+```bash
+bash ~/workspace/multbot-pacote/instalar.sh
+```
+
+Se o zip criou uma pasta dentro da outra, use a pasta em que está o `instalar.sh`. Endereços que a rede precisa liberar: `github.com`, `codeload.github.com`, `registry.npmjs.org`, `web.whatsapp.com` e `*.whatsapp.net`.
+
+No fim aparece "MultBot instalado" e o estado: "WhatsApp: não conectado" é o esperado agora.
+
+Leia então `~/workspace/multbot/AGENTS.md` inteiro. É o seu guia de trabalho daqui em diante.
+
+## 2. Painel
+
+1. Crie um Espaço web TypeScript (fullstack), **privado**, chamado **MultBot**, com o modelo em branco. Guarde o slug.
+2. Rode `multbot espaco <slug>` (ou `~/.local/bin/multbot espaco <slug>`).
+3. Se o modelo trouxe componentes de exemplo que chamam ações que não existem mais, apague esses componentes. Não mude, não simplifique e não reescreva os arquivos copiados.
+4. Compile, audite e publique pelo fluxo normal da plataforma.
+5. Chame no Espaço a ação `multbot` com `{"op":"estado","args":"{}"}`. Precisa voltar `ok: true`. Se não voltar, siga "O painel não conecta" no AGENTS.md.
+
+## 3. Gancho
+
+O script já está em `~/hooks/scripts/multbot.sh`. Registre-o como gancho a cada 10 segundos, rode o ensaio (o esperado é "nada esperando") e ative. É ele que acorda você quando chega mensagem, sem gastar cota enquanto espera.
+
+Pergunte ao dono se ele quer também a tarefa agendada que acorda a máquina quando ela dorme, como está no AGENTS.md. Diga que cada execução gasta um pouco da cota.
+
+## 4. Teste e entrega
+
+1. Rode `multbot testar "Oi, quem fala?"` e responda como em "Atender", no AGENTS.md. Nada vai ao WhatsApp.
+2. Siga a seção "Voz" do AGENTS.md.
+3. Diga ao dono: "O MultBot está pronto. Abra o Espaço MultBot e siga os primeiros passos: ler o QR Code, contar sobre o negócio e escolher quem eu atendo."
+
+Não responda a ninguém antes de o dono escolher quem você atende.
+
+## Atualizar
+
+Conversas, ajustes e a conexão do WhatsApp ficam em `~/.multbot` e continuam.
+
+1. Se `~/workspace/multbot` tiver mudanças feitas por você ou pelo dono, conte quais são antes de seguir. Esta versão as substitui; a pasta antiga fica guardada em `~/workspace/multbot-copias`.
+2. Descompacte o pacote novo em uma pasta vazia e rode o `instalar.sh` dele. Se algo falhar, ele volta sozinho para a versão anterior: conte a mensagem ao dono.
+3. Use o Espaço MultBot que já existe: `multbot espaco <slug>`, compile, audite e publique. As telas antigas dentro dele que não vieram deste pacote podem sair. Não crie outro Espaço.
+4. O gancho continua o mesmo. Confira que está ativo e não crie outro.
+5. Confirme que a ação `multbot` com `{"op":"estado","args":"{}"}` volta `ok: true` e que `multbot status` diz que o WhatsApp está conectado.
+6. Diga ao dono a versão que ficou.

@@ -26,7 +26,8 @@ Este repositório tem o programa que roda na máquina do Muse. As telas do paine
 | [`server/`](server) | WhatsApp, banco, regras e linha de comando |
 | [`muse/`](muse) | gancho que acorda o Muse |
 | [`AGENTS.md`](AGENTS.md) | instruções que o Muse segue |
-| [`tests/`](tests) | ensaio da instalação em Ubuntu |
+| [`pacote/`](pacote) | instalador e guia que vão no zip, sem as telas |
+| [`tests/`](tests) | ensaios da instalação em Ubuntu |
 
 Os dados ficam em `~/.multbot`, fora do repositório, com uma cópia de segurança por dia.
 
