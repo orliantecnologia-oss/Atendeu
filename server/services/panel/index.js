@@ -9,7 +9,7 @@ const { createOperations } = require('./operations');
 const pulse = require('../../utils/pulse');
 
 const TICK = 30000; // o que muda sozinho com o relógio (pausas, esperas) aparece em até meio minuto
-const LIGHT = new Set(['arquivo', 'midia', 'buscar', 'amostra', 'contatosExportar', 'contatoDados', 'relatorioCsv', 'configuracaoExportar', 'linkQr']); // só o resultado importa
+const LIGHT = new Set(['arquivo', 'midia', 'buscar', 'amostra', 'contatosExportar', 'prospectosExportar', 'contatoDados', 'relatorioCsv', 'configuracaoExportar', 'linkQr']); // só o resultado importa
 const instance = crypto.randomUUID().slice(0, 8);
 const fail = (status, message) => Object.assign(new Error(message), { status });
 

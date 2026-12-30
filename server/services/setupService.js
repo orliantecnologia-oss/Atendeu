@@ -135,6 +135,7 @@ const KINDS = {
         aviso: 'O dono pediu que você monte o atendimento do negócio dele.',
         pronto: 'O Muse montou uma proposta para o seu atendimento. Confira antes de aplicar.'
     },
+    prospectar: { limite: 3000, aviso: 'O dono pediu que você pesquise empresas para a prospecção.' },
     analisar: { limite: 500, aviso: 'O dono pediu uma análise das conversas.', pronto: 'O Muse terminou a análise das conversas.' }
 };
 
@@ -191,6 +192,7 @@ async function present(sessionId, id) {
         ? await db.get("SELECT * FROM muse_requests WHERE id = ? AND session_id = ? AND status = 'aberto'", [Number(id), sessionId])
         : await db.get("SELECT * FROM muse_requests WHERE session_id = ? AND status = 'aberto' ORDER BY id LIMIT 1", [sessionId]);
     if (!row) return null;
+    if (row.kind === 'prospectar') return require('./prospectService').brief(row);
     const mark = crypto.randomBytes(6).toString('hex');
     const parts = [`PEDIDO ${row.id}: ${KINDS[row.kind].aviso}`];
     if (row.kind === 'montar') {
@@ -232,14 +234,17 @@ async function excerpts(sessionId, now = Date.now()) {
 const listOf = (value, max, build) => (Array.isArray(value) ? value : []).map(build).filter(Boolean).slice(0, max);
 const pair = (a, b, x, y) => (item) => (clip(item?.[a], x) && clip(item?.[b], y) ? { [a]: clip(item[a], x), [b]: clip(item[b], y) } : null);
 
-/** Aceita só os campos conhecidos: o que vem do Muse pode ter sido influenciado por um site. */
-function clean(kind, raw) {
-    let data;
+function parseJson(raw) {
     try {
-        data = JSON.parse(String(raw || '').replace(/^\uFEFF/, '').replace(/^\s*```(?:json)?|```\s*$/g, ''));
+        return JSON.parse(String(raw || '').replace(/^\uFEFF/, '').replace(/^\s*```(?:json)?|```\s*$/g, ''));
     } catch (err) {
         throw fail(400, `O JSON tem um erro (${err.message}). Corrija e envie de novo.`);
     }
+}
+
+/** Aceita só os campos conhecidos: o que vem do Muse pode ter sido influenciado por um site. */
+function clean(kind, raw) {
+    const data = parseJson(raw);
     const question = (q) => (clip(q?.pergunta, 300) ? { pergunta: clip(q.pergunta, 300), resposta: clip(q.resposta, 2000) } : null);
     const line = (text) => clip(text, 300) || null;
     if (kind === 'analisar') {
@@ -262,6 +267,11 @@ function clean(kind, raw) {
 async function deliver(sessionId, id, raw) {
     const row = await db.get('SELECT * FROM muse_requests WHERE id = ? AND session_id = ?', [Number(id), sessionId]);
     if (!row || row.status !== 'aberto') throw fail(409, 'Este pedido já foi resolvido ou cancelado.');
+    if (row.kind === 'prospectar') {
+        const { result, text } = await require('./prospectService').receive(sessionId, JSON.parse(row.input), parseJson(raw));
+        await db.run("UPDATE muse_requests SET status = 'aplicado', result = ?, updated_at = ? WHERE id = ?", [JSON.stringify(result), Date.now(), row.id]);
+        return text;
+    }
     const result = clean(row.kind, raw);
     await db.run("UPDATE muse_requests SET status = 'pronto', result = ?, updated_at = ? WHERE id = ?", [JSON.stringify(result), Date.now(), row.id]);
     await notificationService.create(sessionId, 'muse', KINDS[row.kind].pronto);

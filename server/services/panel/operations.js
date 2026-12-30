@@ -23,11 +23,13 @@ const reportService = require('../reportService');
 const schedulingService = require('../schedulingService');
 const scheduledService = require('../scheduledService');
 const setupService = require('../setupService');
+const prospectService = require('../prospectService');
 const backupService = require('../backupService');
 const handler = require('../baileys/messageHandler');
 const { settings, search } = require('./views');
 const { parsePhone, parsePhones, samePhone } = require('../../utils/phone');
 const pulse = require('../../utils/pulse');
+const { csvLine } = require('../../utils/csv');
 
 const HOUR = 3600000;
 const MAX_IMPORT = 1000;
@@ -322,14 +324,8 @@ function createOperations(bridge) {
             if (etiqueta) where.push('EXISTS (SELECT 1 FROM json_each(leads.tags) WHERE value = ?)') && params.push(String(etiqueta));
             if (etapa) where.push('status = ?') && params.push(String(etapa));
             const rows = await db.all(`SELECT * FROM leads WHERE ${where.join(' AND ')} ORDER BY name LIMIT 20000`, params);
-            // Célula que começa com = + - @ seria lida como fórmula pelo Excel.
-            const cell = (value) => {
-                const text = String(value ?? '');
-                const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-                return /[;"\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
-            };
             const lines = rows.map((l) =>
-                [l.name, l.chat_id.split('@')[0], l.email, stages.find((s) => s.id === l.status)?.title || '', JSON.parse(l.tags || '[]').join(', '), l.value ?? '', new Date(l.last_update).toLocaleDateString('pt-BR')].map(cell).join(';')
+                csvLine([l.name, l.chat_id.split('@')[0], l.email, stages.find((s) => s.id === l.status)?.title || '', JSON.parse(l.tags || '[]').join(', '), l.value ?? '', new Date(l.last_update).toLocaleDateString('pt-BR')])
             );
             return { nome: `contatos-${today()}.csv`, conteudo: ['Nome;Telefone;E-mail;Etapa;Etiquetas;Valor;Última conversa', ...lines].join('\r\n') };
         },
@@ -472,7 +468,8 @@ function createOperations(bridge) {
         }
     };
 
-    const canonical = (digits) => digits.replace(/^(55\d{2})9(\d{8})$/, '$1$2');
+    const { canonical } = campaignService;
+    for (const [name, run] of Object.entries(prospectService.operations)) own[name] = (args) => run(id(), args, manager);
     for (const [name, run] of Object.entries(campaignService.operations)) own[name] = (args) => run(id(), args, manager);
     return own;
 }

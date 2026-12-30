@@ -10,6 +10,7 @@ Este repositório tem o programa que roda na máquina do Muse. As telas do paine
 - **Muse**: instruções, conhecimento, perguntas ensinadas, produtos, voz e horários. Preço, desconto ou prazo que não está nas informações é barrado antes de sair.
 - **Funil e contatos**: etapas, valores, etiquetas, notas, lembretes e importação de planilha.
 - **Agenda**: o Muse oferece só os horários livres, marca e lembra a pessoa.
+- **Prospecção**: o Muse pesquisa empresas por nicho e região, o dono aprova cada uma e o MultBot aborda aos poucos, uma vez só.
 - **Disparos**: lista por planilha, TXT ou colada, versões em rodízio, ritmo com limite por dia e saída por PARAR.
 - **Automações**: regras, sequências e links de entrada com QR Code.
 - **Relatórios** e resumo do dia no WhatsApp do dono.

@@ -7,7 +7,7 @@ const suppression = require('./suppression');
 async function exportContact(sessionId, chatId) {
     const where = 'WHERE session_id = ? AND chat_id = ?';
     const params = [sessionId, chatId];
-    const [lead, messages, notes, orders, appointments, tasks, scheduled, ratings, campaigns, stages] = await Promise.all([
+    const [lead, messages, notes, orders, appointments, tasks, scheduled, ratings, campaigns, stages, prospect] = await Promise.all([
         db.get(`SELECT name, email, temperature, sentiment, tags, summary, value, created_at, last_update, opted_out FROM leads ${where}`, params),
         db.all(`SELECT role, content, transcript, timestamp FROM messages ${where} ORDER BY timestamp`, params),
         db.all(`SELECT author, content, created_at FROM contact_notes ${where} ORDER BY created_at`, params),
@@ -17,10 +17,11 @@ async function exportContact(sessionId, chatId) {
         db.all(`SELECT content, run_at, status FROM scheduled_messages ${where}`, params),
         db.all(`SELECT score, answered_at FROM ratings ${where} AND score IS NOT NULL`, params),
         campaignService.received(sessionId, chatId),
-        db.all(`SELECT to_stage, created_at FROM stage_events ${where}`, params)
+        db.all(`SELECT to_stage, created_at FROM stage_events ${where}`, params),
+        db.get('SELECT name, segment, city, source, note, created_at FROM prospects WHERE session_id = ? AND phone_key = ?', [sessionId, campaignService.canonical(chatId.split('@')[0])])
     ]);
     if (!lead) return null;
-    return { geradoEm: new Date().toISOString(), contato: { telefone: chatId.split('@')[0], ...lead }, conversas: messages, anotacoes: notes, pedidos: orders, agendamentos: appointments, lembretes: tasks, mensagensAgendadas: scheduled, notas: ratings, disparos: campaigns, etapas: stages };
+    return { geradoEm: new Date().toISOString(), contato: { telefone: chatId.split('@')[0], ...lead }, conversas: messages, anotacoes: notes, pedidos: orders, agendamentos: appointments, lembretes: tasks, mensagensAgendadas: scheduled, notas: ratings, disparos: campaigns, etapas: stages, prospeccao: prospect || null };
 }
 
 /**

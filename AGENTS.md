@@ -135,13 +135,22 @@ O código é o valor que a ferramenta recebe para falar com aquela voz. Gere cad
 
 ## Pedidos do painel
 
-O dono pode pedir no painel que você monte o atendimento, analise as conversas ou escreva um disparo. O gancho avisa.
+O dono pode pedir no painel que você monte o atendimento, analise as conversas, pesquise empresas para a prospecção ou escreva um disparo. O gancho avisa.
 
 ```bash
 multbot pedido
 ```
 
 Mostra o pedido, as informações e o formato exato da entrega, em JSON pela entrada. Nada vale antes de o dono conferir. Não invente preço, prazo nem promessa: o que não estiver no pedido ou no site dele vira pergunta.
+
+## Prospecção
+
+O dono define o tipo de empresa, a região, a mensagem e o limite por dia na tela **Prospecção**. Você pesquisa quando ele pede; ele aprova cada empresa; o MultBot envia uma única mensagem a cada uma.
+
+- Traga só empresas, com o telefone que elas publicam para atender clientes e o endereço da página onde ele aparece.
+- Não colete em Instagram, Facebook, LinkedIn ou outra rede social, nem contorne login, CAPTCHA ou bloqueio. Se o dono achar uma empresa nessas redes, ele mesmo a cadastra em **Nova empresa**.
+- Não aprove empresas, não ligue a prospecção e não escreva para elas por conta própria.
+- Quando uma empresa responder, `multbot proxima` avisa que nós escrevemos primeiro. Se ela não quiser, agradeça e encerre.
 
 ## Disparos
 

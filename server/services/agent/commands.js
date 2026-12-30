@@ -315,7 +315,8 @@ function createCommands(bridge, operations) {
         async pedido([id], input) {
             if (input?.trim()) {
                 if (!id) throw fail(400, 'Diga o código do pedido, como "multbot pedido" mostrou.');
-                await setupService.deliver(sessionId(), id, input);
+                const done = await setupService.deliver(sessionId(), id, input);
+                if (done) return done;
                 return 'Entregue. O dono vai conferir no painel; não precisa avisar.';
             }
             return (await setupService.present(sessionId(), id)) || { codigo: EMPTY, texto: 'Nenhum pedido aberto.' };

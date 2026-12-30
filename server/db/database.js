@@ -406,6 +406,22 @@ class Database {
             )`,
             `CREATE INDEX IF NOT EXISTS idx_disparo_fila ON disparo_contatos(campaign_id, status, id)`,
             `CREATE INDEX IF NOT EXISTS idx_disparo_telefone ON disparo_contatos(phone_key)`,
+            // Empresas a abordar. O envio usa a fila dos disparos; aqui fica de onde veio cada contato e a decisão do dono.
+            `CREATE TABLE IF NOT EXISTS prospects (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                phone_key TEXT NOT NULL,
+                segment TEXT NOT NULL DEFAULT '',
+                city TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                found_by TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'novo',
+                created_at INTEGER NOT NULL,
+                UNIQUE (session_id, phone_key)
+            )`,
             // Cada passagem de um contato pelo funil. É daqui que saem as taxas dos relatórios.
             `CREATE TABLE IF NOT EXISTS stage_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -536,6 +552,8 @@ class Database {
         await this.ensureColumn('disparos', 'start_at', 'INTEGER');
         await this.ensureColumn('disparos', 'attend', 'INTEGER DEFAULT 0');
         await this.ensureColumn('disparos', 'tag', 'TEXT');
+        await this.ensureColumn('disparos', 'kind', 'TEXT'); // vazio: disparo do dono; 'prospect': a prospecção
+        await this.ensureColumn('disparos', 'plan', 'TEXT');
         await this.ensureColumn('agent_queue', 'files', 'TEXT');
         await this.ensureColumn('agent_queue', 'task', 'TEXT'); // o que o dono pediu para esta conversa
         await this.ensureColumn('agent_queue', 'task_direct', 'INTEGER DEFAULT 0');

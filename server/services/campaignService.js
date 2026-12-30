@@ -18,6 +18,7 @@ const { fill, slug, variablesIn } = require('../utils/fill');
 const MAX_CONTACTS = 2000;
 const MAX_VERSIONS = 10;
 const MAX_ERRORS = 5;
+const MIN_GAP = 20000; // entre dois envios quaisquer
 const REPLY_WINDOW = 7 * 86400000;
 const EXIT_LINE = 'Para não receber mais, responda PARAR.';
 const DEFAULT_PACE = { intervalo: 45, limite: 50, inicio: '09:00', fim: '19:00', domingo: false };
@@ -31,7 +32,7 @@ const canonical = (digits) => digits.replace(/^(55\d{2})9(\d{8})$/, '$1$2'); // 
 
 let busy = false;
 let errors = 0;
-let waiting = {}; // por que o disparo em andamento está parado agora
+const waiting = new Map(); // por que cada disparo em andamento está parado agora
 
 /** 55 + DDD + número, com ou sem pontuação. Outro país, só com o + na frente. */
 function readPhone(raw) {
@@ -98,10 +99,12 @@ function normalizeVersions(list, columns) {
 
 // --- CONSULTAS ---
 
+const parse = (row) => ({ ...row, columns: JSON.parse(row.columns), versions: JSON.parse(row.versions), pace: JSON.parse(row.pace) });
+/** kind marca o que não é um disparo do dono: a prospecção usa a mesma fila, mas tem operações próprias. */
 async function find(sessionId, id) {
-    const row = await db.get("SELECT * FROM disparos WHERE id = ? AND session_id = ? AND status != 'excluido'", [String(id || ''), sessionId]);
+    const row = await db.get("SELECT * FROM disparos WHERE id = ? AND session_id = ? AND status != 'excluido' AND kind IS NULL", [String(id || ''), sessionId]);
     if (!row) throw fail(404, 'Disparo não encontrado.');
-    return { ...row, columns: JSON.parse(row.columns), versions: JSON.parse(row.versions), pace: JSON.parse(row.pace) };
+    return parse(row);
 }
 async function editable(sessionId, id) {
     const campaign = await find(sessionId, id);
@@ -111,12 +114,12 @@ async function editable(sessionId, id) {
 
 async function pause(campaign, reason, warn = false) {
     await db.run("UPDATE disparos SET status = 'pausado', reason = ? WHERE id = ? AND status IN ('rodando', 'agendado')", [reason, campaign.id]);
-    if (warn) await notificationService.create(campaign.session_id, 'campaign', `O disparo "${campaign.name}" parou. ${reason}`);
+    if (warn) await notificationService.create(campaign.session_id, campaign.kind || 'campaign', campaign.kind ? `A prospecção parou. ${reason}` : `O disparo "${campaign.name}" parou. ${reason}`);
 }
 
-async function sentToday(sessionId) {
+async function sentToday(sessionId, kind = null) {
     const midnight = new Date().setHours(0, 0, 0, 0);
-    const row = await db.get('SELECT COUNT(*) AS n FROM disparo_contatos c JOIN disparos d ON d.id = c.campaign_id WHERE d.session_id = ? AND c.sent_at >= ?', [sessionId, midnight]);
+    const row = await db.get('SELECT COUNT(*) AS n FROM disparo_contatos c JOIN disparos d ON d.id = c.campaign_id WHERE d.session_id = ? AND d.kind IS ? AND c.sent_at >= ?', [sessionId, kind, midnight]);
     return row.n;
 }
 
@@ -259,36 +262,46 @@ async function tick(manager, now = Date.now()) {
     busy = true;
     try {
         await db.run("UPDATE disparos SET status = 'rodando', started_at = start_at WHERE status = 'agendado' AND start_at <= ?", [now]);
-        const row = await db.get("SELECT id, session_id FROM disparos WHERE status = 'rodando' ORDER BY started_at LIMIT 1");
-        const session = row && manager.getSession(row.session_id);
-        if (!session) return void (waiting = {});
-        const { config, connection } = session;
-        const campaign = await find(row.session_id, row.id);
-        const contact = await db.get("SELECT * FROM disparo_contatos WHERE campaign_id = ? AND status = 'pendente' ORDER BY id LIMIT 1", [campaign.id]);
-        if (!contact) {
-            waiting = {};
-            await db.run("UPDATE disparos SET status = 'concluido', reason = NULL WHERE id = ? AND status = 'rodando'", [campaign.id]);
-            await notificationService.create(config.id, 'campaign', `O disparo "${campaign.name}" terminou.`);
-            return;
+        // Um disparo por vez. A prospecção fica sempre ligada, então anda ao lado dele, com a contagem própria.
+        for (const kind of ['kind IS NULL', 'kind IS NOT NULL']) {
+            const row = await db.get(`SELECT * FROM disparos WHERE status = 'rodando' AND ${kind} ORDER BY started_at LIMIT 1`);
+            const session = row && manager.getSession(row.session_id);
+            if (session && (await advance(parse(row), session, now))) return;
         }
-        const wait = (reason, until = null) => {
-            if (waiting.reason !== reason || waiting.until !== until) pulse.bump();
-            waiting = { id: campaign.id, reason, until };
-        };
-        const sock = connection.isConnected && connection.getSocket();
-        if (!sock) return wait('WhatsApp desconectado');
-        const sent = await sentToday(config.id);
-        for (const gate of [windowGate(campaign.pace, sent), await pacing.check(config.id, config)]) if (!gate.ok) return wait(gate.reason, gate.until);
-        const last = await db.get('SELECT MAX(sent_at) AS at FROM disparo_contatos');
-        const next = (last.at || 0) + campaign.pace.intervalo * 1000;
-        if (now < next) return wait('intervalo entre envios', next);
-        waiting = {};
-        await sendTo(campaign, { ...contact, vars: JSON.parse(contact.vars) }, sock, config.id);
     } catch (err) {
         console.error('[Disparos]', err.message);
     } finally {
         busy = false;
     }
+}
+
+/** Devolve true quando tratou um contato. */
+async function advance(campaign, { config, connection }, now) {
+    const wait = (motivo, ate = null) => {
+        const before = waiting.get(campaign.id);
+        if (before?.motivo !== motivo || before?.ate !== ate) pulse.bump();
+        waiting.set(campaign.id, { motivo, ate });
+        return false;
+    };
+    const contact = await db.get("SELECT * FROM disparo_contatos WHERE campaign_id = ? AND status = 'pendente' ORDER BY id LIMIT 1", [campaign.id]);
+    if (!contact) {
+        if (campaign.kind) return wait('nenhuma empresa aprovada na fila');
+        waiting.delete(campaign.id);
+        await db.run("UPDATE disparos SET status = 'concluido', reason = NULL WHERE id = ? AND status = 'rodando'", [campaign.id]);
+        await notificationService.create(config.id, 'campaign', `O disparo "${campaign.name}" terminou.`);
+        return true;
+    }
+    const sock = connection.isConnected && connection.getSocket();
+    if (!sock) return wait('WhatsApp desconectado');
+    const sent = await sentToday(config.id, campaign.kind);
+    for (const gate of [windowGate(campaign.pace, sent), await pacing.check(config.id, config)]) if (!gate.ok) return wait(gate.reason, gate.until);
+    const own = await db.get('SELECT MAX(c.sent_at) AS at FROM disparo_contatos c JOIN disparos d ON d.id = c.campaign_id WHERE d.kind IS ?', [campaign.kind]);
+    const any = await db.get('SELECT MAX(sent_at) AS at FROM disparo_contatos');
+    const next = Math.max((own.at || 0) + campaign.pace.intervalo * 1000, (any.at || 0) + MIN_GAP);
+    if (now < next) return wait('intervalo entre envios', next);
+    waiting.delete(campaign.id);
+    await sendTo(campaign, { ...contact, vars: JSON.parse(contact.vars) }, sock, config.id);
+    return true;
 }
 
 async function sendTo(campaign, contact, sock, sessionId) {
@@ -386,6 +399,7 @@ const recover = () =>
 
 const mine = (sql, sessionId, chatId) => [`${sql} phone_key = ? AND campaign_id IN (SELECT id FROM disparos WHERE session_id = ?)`, [canonical(chatId.split('@')[0]), sessionId]];
 async function forgetContact(sessionId, chatId) {
+    await db.run('DELETE FROM prospects WHERE session_id = ? AND phone_key = ?', [sessionId, canonical(chatId.split('@')[0])]);
     await db.run(...mine("DELETE FROM disparo_contatos WHERE sent_at IS NULL AND", sessionId, chatId));
     await db.run(...mine("UPDATE disparo_contatos SET name = '', vars = '{}', phone = 'removido', phone_key = 'removido-' || id, chat_id = NULL, wa_id = NULL WHERE", sessionId, chatId));
 }
@@ -398,8 +412,10 @@ const received = (sessionId, chatId) =>
 
 // --- PAINEL E MUSE ---
 
+const waitingFor = (row) => (row.status === 'rodando' && waiting.get(row.id)) || null;
+
 async function overview(sessionId, limit = 50) {
-    const rows = await db.all("SELECT * FROM disparos WHERE session_id = ? AND status != 'excluido' ORDER BY created_at DESC LIMIT ?", [sessionId, limit]);
+    const rows = await db.all("SELECT * FROM disparos WHERE session_id = ? AND kind IS NULL AND status != 'excluido' ORDER BY created_at DESC LIMIT ?", [sessionId, limit]);
     const counts = await db.all(
         `SELECT campaign_id, COUNT(*) AS total, SUM(status IN ('pendente', 'enviando')) AS pendentes, SUM(status = 'enviado') AS enviados, SUM(status = 'falhou') AS falhas,
             SUM(status = 'sem_whatsapp') AS semWhatsapp, SUM(status = 'saiu') AS pulados, COUNT(left_at) AS sairam, COUNT(replied_at) AS responderam,
@@ -417,7 +433,7 @@ async function overview(sessionId, limit = 50) {
             return {
                 id: r.id, nome: r.name, status: r.status, motivo: r.reason, criado: r.created_at, iniciado: r.started_at, comeca: r.start_at, pedido: r.request, atender: !!r.attend, etiqueta: r.tag,
                 colunas: JSON.parse(r.columns), versoes: JSON.parse(r.versions), ritmo: JSON.parse(r.pace), ...numbers,
-                espera: waiting.id === r.id && r.status === 'rodando' ? { motivo: waiting.reason, ate: waiting.until } : null
+                espera: waitingFor(r)
             };
         })
     };
@@ -447,5 +463,5 @@ async function saveVersions(sessionId, id, versoes) {
 }
 
 module.exports = {
-    operations, tick, exit, replied, recover, forgetContact, received, overview, detail, requests, markWoken, saveVersions, find, readPhone, LEAVE, MAX_CONTACTS
+    operations, tick, exit, replied, recover, forgetContact, received, overview, detail, requests, markWoken, saveVersions, find, parse, normalizePace, normalizeVersions, canonical, sentToday, waitingFor, readPhone, LEAVE, MAX_CONTACTS
 };

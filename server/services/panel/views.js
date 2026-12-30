@@ -23,6 +23,7 @@ const reportService = require('../reportService');
 const schedulingService = require('../schedulingService');
 const scheduledService = require('../scheduledService');
 const setupService = require('../setupService');
+const prospectService = require('../prospectService');
 const backupService = require('../backupService');
 const handler = require('../baileys/messageHandler');
 const { isOn, isOpen, nextOpening } = require('../../utils/schedule');
@@ -58,7 +59,7 @@ async function base(bridge, now = Date.now()) {
              WHERE l.session_id = ? AND l.last_message_from IS NOT NULL AND l.chat_id != '${SIMULATED}'`,
             [now - RECENT, id]
         ),
-        await db.get('SELECT COUNT(*) AS n FROM disparos WHERE session_id = ? AND status = ?', [id, 'rodando']),
+        await db.get('SELECT COUNT(*) AS n FROM disparos WHERE session_id = ? AND kind IS NULL AND status = ?', [id, 'rodando']),
         await db.get(`SELECT COUNT(*) AS n FROM leads WHERE session_id = ? AND chat_id != '${SIMULATED}'`, [id]),
         setupService.TEMPLATES.find((t) => t.id === config.businessKind)
     ];
@@ -241,6 +242,8 @@ const screens = {
             aberto: view.disparo ? { id: String(view.disparo), pagina: Number(view.pagina) || 0, contatos: await campaignService.detail(id, view.disparo, view.pagina, view.filtro) } : null
         };
     },
+
+    prospeccao: (bridge, id, view) => prospectService.screen(id, view, bridge.main().config),
 
     async automacoes(bridge, id, _, now) {
         const rules = await automationService.list(id);
