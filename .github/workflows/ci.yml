@@ -20,7 +20,17 @@ jobs:
                   cache-dependency-path: server/package-lock.json
             - run: npm ci --prefix server
             - run: npm run lint --prefix server -- --quiet
-            - run: npm test --prefix server
+            - name: Testes
+              shell: bash
+              working-directory: server
+              run: |
+                  codigo=0
+                  for volta in 1 2 3 4 5 6; do
+                  node --disable-warning=ExperimentalWarning --test --test-reporter=dot --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=saida.tap "test/*.test.js" || { codigo=$?; break; }
+                  done
+                  # O nome do teste que falhou aparece no resumo da verificação.
+                  grep -E -A14 "^ *not ok" saida.tap | grep -E "not ok|error:|expected:|actual:|location:" | head -8 | sed 's/^/::error::/' || true
+                  exit $codigo
             - run: npm audit --omit=dev --audit-level=high --prefix server
 
     # A mesma versão do Ubuntu e do Node da máquina do Muse, sem root.
