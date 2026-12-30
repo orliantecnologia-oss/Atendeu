@@ -21,7 +21,18 @@ novo="$trabalho/.multbot-novo"
 telas="$trabalho/multbot-painel/espaco"
 mkdir -p "$trabalho"
 rm -rf "$novo"
-trap 'rm -rf "$novo"' EXIT
+parou=""
+sair() {
+  codigo=$?
+  rm -rf "$novo"
+  # Parou no meio, antes de trocar o programa: o que já funcionava volta a ligar.
+  if [ -n "$parou" ] && [ -f "$destino/multbot" ]; then
+    bash "$destino/multbot" iniciar >/dev/null 2>&1 || true
+    echo "ERRO: a atualização parou antes de trocar o programa. A versão anterior continua no ar." >&2
+  fi
+  exit "$codigo"
+}
+trap sair EXIT
 
 echo "Baixando o MultBot $versao"
 if ! { command -v git >/dev/null \
@@ -44,16 +55,18 @@ fi
 copia=""
 if [ -e "$destino" ]; then
   echo "Guardando a versão anterior"
-  # Para a versão que está no ar. Se ela já não responde, sigo: o instalador reinicia pela porta.
-  [ ! -f "$destino/multbot" ] || timeout 60 bash "$destino/multbot" parar >/dev/null 2>&1 || true
-  mkdir -p "$trabalho/multbot-copias"
   copia="$trabalho/multbot-copias/$(date +%Y-%m-%d-%H%M%S)"
+  mkdir -p "$copia"
+  chmod 700 "$copia"
+  # Para a versão que está no ar. Se ela já não responde, sigo: o instalador reinicia pela porta.
+  parou=sim
+  [ ! -f "$destino/multbot" ] || timeout 60 bash "$destino/multbot" parar >/dev/null 2>&1 || true
   # O banco também: se for preciso voltar, a versão antiga acha tudo como estava.
-  mkdir -p -m 700 "$copia"
   if [ -f "$HOME/.multbot/database.sqlite" ]; then
     for fim in "" -wal -shm; do [ ! -f "$HOME/.multbot/database.sqlite$fim" ] || cp -p "$HOME/.multbot/database.sqlite$fim" "$copia/"; done
   fi
   mv "$destino" "$copia/programa"
+  parou=""
 fi
 mv "$novo" "$destino"
 

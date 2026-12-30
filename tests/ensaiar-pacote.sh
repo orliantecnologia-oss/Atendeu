@@ -65,6 +65,14 @@ multbot status | grep "MultBot $versao"
 multbot negocio </dev/null | grep "Aberto das 9h"
 [ "$(ls "$HOME/workspace/multbot-copias" | wc -l)" -ge "$antes" ]
 
+echo "== falha antes da troca: a versão que funciona volta a ligar"
+mkdir -p "$HOME/semcopia"
+printf '#!/usr/bin/env bash\necho "disco cheio" >&2\nexit 1\n' > "$HOME/semcopia/mv"
+chmod +x "$HOME/semcopia/mv"; sleep 1
+if PATH="$HOME/semcopia:$PATH" bash "$pacote/instalar.sh"; then echo "devia falhar"; exit 1; fi
+pgrep -f 'server/index.js' >/dev/null || { echo "ficou desligado"; exit 1; }
+[ ! -f "$HOME/.multbot/parado" ]
+
 echo "== código trocado não instala"
 sed -i 's/^commit=.*/commit=0000000000000000000000000000000000000000/' "$pacote/VERSAO"
 if bash "$pacote/instalar.sh"; then echo "devia recusar"; exit 1; fi
